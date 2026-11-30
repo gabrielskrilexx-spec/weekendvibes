@@ -163,7 +163,8 @@ export function getIngestionChunkSources() {
   return Array.from(new Set([...publicSources, "instagram"]));
 }
 
-const CHUNK_TIMEOUT_MS = 8_000;
+export const DRY_RUN_SOURCE_TIMEOUT_MS = 20_000;
+const CHUNK_TIMEOUT_MS = DRY_RUN_SOURCE_TIMEOUT_MS;
 
 export type InstagramManualConfigIssue = {
   code: "APIFY_TOKEN_MISSING" | "META_TOKEN_MISSING" | "META_ACCOUNT_ID_MISSING";
@@ -189,11 +190,13 @@ export function getInstagramManualConfigIssue(options: { storiesOnly?: boolean }
 export async function withChunkTimeout<T>(work: Promise<T> | ((signal: AbortSignal) => Promise<T>), timeoutMs = CHUNK_TIMEOUT_MS): Promise<T> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutSeconds = Math.max(1, Math.ceil(timeoutMs / 1000));
+  const timeoutMessage = `Tempo limite de ${timeoutSeconds} segundo${timeoutSeconds === 1 ? "" : "s"} excedido para esta fonte.`;
   try {
     return await Promise.race([
       typeof work === "function" ? work(controller.signal) : work,
       new Promise<T>((_, reject) => {
-        timer = setTimeout(() => { controller.abort(); reject(new Error("Tempo limite de 8 segundos excedido para esta fonte.")); }, timeoutMs);
+        timer = setTimeout(() => { controller.abort(); reject(new Error(timeoutMessage)); }, timeoutMs);
       }),
     ]);
   } finally {
