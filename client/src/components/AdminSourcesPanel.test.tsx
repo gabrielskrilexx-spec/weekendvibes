@@ -3,7 +3,7 @@ import { act, create } from "react-test-renderer";
 import { describe, expect, it, vi } from "vitest";
 import AdminSourcesPanel, { ape22SyncPresentation, syncTooltipLabel } from "./AdminSourcesPanel";
 
-const { refetch, invalidate, mutate, reactivateMutate, createMutate, mockSettingsMutate, runNowMutate, fetchMock, exportRefetch, reportQueryInputs, downloadAnchors, createObjectUrl, clipboardWrite } = vi.hoisted(() => ({ refetch: vi.fn(), invalidate: vi.fn(), mutate: vi.fn(), reactivateMutate: vi.fn(), createMutate: vi.fn(), mockSettingsMutate: vi.fn(), runNowMutate: vi.fn(), fetchMock: vi.fn(), exportRefetch: vi.fn().mockResolvedValue({ data: { items: [], total: 0 } }), reportQueryInputs: [] as unknown[], downloadAnchors: [] as Array<{ download?: string; click: () => void }>, createObjectUrl: vi.fn(() => "blob:test"), clipboardWrite: vi.fn().mockResolvedValue(undefined) }));
+const { refetch, invalidate, mutate, reactivateMutate, createMutate, mockSettingsMutate, runNowMutate, fetchMock, exportRefetch, reportQueryInputs, downloadAnchors, createObjectUrl, clipboardWrite, toastSuccess } = vi.hoisted(() => ({ refetch: vi.fn(), invalidate: vi.fn(), mutate: vi.fn(), reactivateMutate: vi.fn(), createMutate: vi.fn(), mockSettingsMutate: vi.fn(), runNowMutate: vi.fn(), fetchMock: vi.fn(), exportRefetch: vi.fn().mockResolvedValue({ data: { items: [], total: 0 } }), reportQueryInputs: [] as unknown[], downloadAnchors: [] as Array<{ download?: string; click: () => void }>, createObjectUrl: vi.fn(() => "blob:test"), clipboardWrite: vi.fn().mockResolvedValue(undefined), toastSuccess: vi.fn() }));
 const source = { id: 1, sourceKey: "instagram:mobydicksantos", name: "Moby House", kind: "instagram", handle: "mobydicksantos", url: "https://www.instagram.com/mobydicksantos/", isEnabled: 1, priority: 10, frequencyMinutes: 10080, p95LatencyThresholdMs: 3000, lastAttemptAt: new Date("2026-08-15T13:00:00Z"), lastSuccessAt: new Date("2026-08-15T12:00:00Z"), lastStatus: "failed", lastMessage: "Meta Graph API HTTP 400: Invalid user id", lastFailureReason: "ID inválido", lastExecutionFeedback: null, lastHttpStatus: 400, circuitNextAttemptAt: new Date("2026-08-16T07:00:00Z"), circuitState: "open", circuitFailureCount: 3 };
 const closedSource = { ...source, id: 2, sourceKey: "public:closed", name: "Fonte Saudável", kind: "public", handle: null, url: "https://example.com/agenda", lastStatus: "succeeded", lastMessage: "Sucesso: 10 eventos lidos, 2 persistidos.", lastExecutionFeedback: "Sucesso: 10 eventos lidos, 2 persistidos.", lastFailureReason: null, lastHttpStatus: 200, circuitNextAttemptAt: null, circuitState: "closed", circuitFailureCount: 0 };
 const ape22Source = { ...closedSource, id: 3, sourceKey: "instagram:ape22afesta", name: "APÊ 22", kind: "instagram", handle: "ape22afesta", url: "https://www.instagram.com/ape22afesta/", lastStatus: "succeeded" };
@@ -12,6 +12,8 @@ vi.stubGlobal("Blob", class TestBlob { constructor(public parts: unknown[], publ
 vi.stubGlobal("URL", { createObjectURL: createObjectUrl, revokeObjectURL: vi.fn() });
 vi.stubGlobal("navigator", { clipboard: { writeText: clipboardWrite } });
 vi.stubGlobal("document", { createElement: vi.fn(() => { const anchor = { download: "", href: "", click: vi.fn() }; downloadAnchors.push(anchor); return anchor; }) });
+
+vi.mock("sonner", () => ({ toast: { success: toastSuccess, error: vi.fn(), warning: vi.fn() } }));
 
 vi.mock("@/lib/trpc", () => ({
   trpc: {
@@ -58,6 +60,7 @@ describe("AdminSourcesPanel", () => {
   });
 
   it("exibe o indicador visual de sincronização da marca APÊ 22", async () => {
+    toastSuccess.mockClear();
     let tree: ReturnType<typeof create>;
     await act(async () => { tree = create(<AdminSourcesPanel />); });
     const indicator = tree!.root.findByProps({ "data-testid": "ape22-sync-status" });
@@ -68,6 +71,7 @@ describe("AdminSourcesPanel", () => {
     const copyButton = tree!.root.findByProps({ "aria-label": "Copiar actorRunId run_ape22_123" });
     await act(async () => { await copyButton.props.onClick(); });
     expect(clipboardWrite).toHaveBeenCalledWith("run_ape22_123");
+    expect(toastSuccess).toHaveBeenCalledWith("actorRunId copiado com sucesso", { description: "O identificador da execução está disponível na área de transferência." });
   });
 
   it("exibe fonte, estado e último sucesso", async () => {

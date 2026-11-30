@@ -192,7 +192,7 @@ export default function AdminSourcesPanel() {
   const copyActorRunId = async (actorRunId: string) => {
     try {
       await navigator.clipboard.writeText(actorRunId);
-      sonnerToast.success("actorRunId copiado", { description: "O identificador da execução está disponível na área de transferência." });
+      sonnerToast.success("actorRunId copiado com sucesso", { description: "O identificador da execução está disponível na área de transferência." });
     } catch {
       sonnerToast.error("Não foi possível copiar", { description: "Selecione o actorRunId manualmente para copiá-lo." });
     }
