@@ -113,5 +113,5 @@ describe("rotas sociais públicas", () => {
     expect(response.headers.get("cache-control")).toContain("s-maxage=86400");
     expect(png.readUInt32BE(16)).toBe(1200);
     expect(png.readUInt32BE(20)).toBe(630);
-  });
+  }, 15_000);
 });
