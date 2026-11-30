@@ -1667,13 +1667,17 @@ async function fetchZigEventApi(url: string, options: { signal?: AbortSignal } =
   return undefined;
 }
 
-export async function fetchZigRegionalEventLinks(city: "Santos" | "Guarujá", options: { signal?: AbortSignal } = {}) {
-  const query = new URLSearchParams({ city, state: "SP", page: "1", per_page: "50" });
+export const ZIG_DRY_RUN_DISCOVERY_LIMIT = 12;
+
+export async function fetchZigRegionalEventLinks(city: "Santos" | "Guarujá", options: { dryRun?: boolean; signal?: AbortSignal } = {}) {
+  const perPage = options.dryRun ? ZIG_DRY_RUN_DISCOVERY_LIMIT : 50;
+  const query = new URLSearchParams({ city, state: "SP", page: "1", per_page: String(perPage) });
   try {
     const response = await fetchExternal(`${ZIG_PUBLIC_API_BASE}/events?${query}`, { headers: { ...ZIG_REQUEST_HEADERS, accept: "application/json", origin: ZIG_PUBLIC_SITE_BASE, referer: `${ZIG_PUBLIC_SITE_BASE}/pt-BR?city=${city.toLowerCase()}` } }, ZIG_FETCH_TIMEOUT_MS, false, options.signal);
     const body = await readExternalBody(response);
     const payload = JSON.parse(body) as unknown;
-    return { payload, urls: extractZigApiEventUrls(payload) };
+    const discoveredUrls = extractZigApiEventUrls(payload);
+    return { payload, urls: discoveredUrls.slice(0, perPage), ...(options.dryRun ? { dryRunSampling: { limit: perPage, discovered: discoveredUrls.length, inspected: Math.min(perPage, discoveredUrls.length) } } : {}) };
   } catch {
     return { payload: undefined, urls: [] as string[] };
   }
@@ -1943,6 +1947,17 @@ export async function discoverCandidatePages(options: IngestionPipelineOptions =
   }
   const zigCatalogs = crawlBases.filter(url => publicSourceKey(url) === "public:zig" && isPublicCatalogUrl(url));
   const zigRegionalPages = await fetchWithConcurrency(Array.from(new Set(zigCatalogs.map(url => /guaruja/i.test(url) ? "Guarujá" : "Santos" as const))), city => fetchZigRegionalEventLinks(city, options), Math.min(2, PUBLIC_FETCH_CONCURRENCY));
+  const zigDryRunSampling = options.dryRun
+    ? zigRegionalPages.reduce<{ limit: number; discovered: number; inspected: number } | undefined>((summary, result) => {
+      if (result.status !== "fulfilled" || !result.value.dryRunSampling) return summary;
+      const sampling = result.value.dryRunSampling;
+      return {
+        limit: (summary?.limit ?? 0) + sampling.limit,
+        discovered: (summary?.discovered ?? 0) + sampling.discovered,
+        inspected: (summary?.inspected ?? 0) + sampling.inspected,
+      };
+    }, undefined)
+    : undefined;
   for (const result of zigRegionalPages) if (result.status === "fulfilled") for (const link of result.value.urls) discovered.add(link);
   const endpointUrls = crawlBases.flatMap(baseUrl => {
     try {
@@ -2028,7 +2043,7 @@ export async function discoverCandidatePages(options: IngestionPipelineOptions =
       const belongsToRequestedSource = !requestedSourceUrls || requestedSourceUrls.some(requested => requested === sanitizePublicSourceUrl(url) || (isPublicCatalogUrl(requested) && publicSourceKey(requested) === publicSourceKey(url)));
       return belongsToSource && belongsToRequestedSource && (!host.endsWith("zig.tickets") || url !== "https://zig.tickets/pt-BR");
     } catch { return false; }
-  }).slice(0, 120), articketRegionalFiltered: regionalArticketCandidates.filtered.length, gandayaRegionalFiltered, gandayaApiStatus, gandayaApiMessage, gandayaDiagnostics, apifyStats };
+  }).slice(0, 120), articketRegionalFiltered: regionalArticketCandidates.filtered.length, gandayaRegionalFiltered, gandayaApiStatus, gandayaApiMessage, gandayaDiagnostics, apifyStats, ...(zigDryRunSampling ? { zigDryRunSampling: { sourceKey: "public:zig", ...zigDryRunSampling } } : {}) };
 }
 
 export type IngestionSourceReport = {
@@ -2182,7 +2197,7 @@ export async function runIngestionPipeline(options: IngestionPipelineOptions = {
   const discoveredCandidateCount = discovery.urls.length;
   const candidateSelection = dryRun ? limitDryRunCandidateUrls(options.sourceKey ?? "", discovery.urls) : { urls: discovery.urls };
   const candidateUrls = candidateSelection.urls;
-  const dryRunSampling = candidateSelection.sampling;
+  const dryRunSampling = candidateSelection.sampling ?? discovery.zigDryRunSampling;
   if (candidateUrls.length === 0) return { imported: 0, persisted: 0, dryRun, dryRunAcceptedEvents: 0, read: 0, filtered: 0, duplicates: 0, missingCoordinates: 0, outOfBoundsCoordinates: 0, skipped: true, reason: "Nenhuma fonte de ingestão configurada", sourceReports: [] as IngestionSourceReport[], articketRegionalFiltered: discovery.articketRegionalFiltered };
   const pages = await fetchWithConcurrency(candidateUrls, url => guardedFetchPublicPage(url, options), PUBLIC_FETCH_CONCURRENCY);
   const fulfilledPages = pages

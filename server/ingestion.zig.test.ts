@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { containsTargetVenue, extractPublicEventLinks, filterExplicitPublicSourceUrls, getConfiguredSourceUrls, parseZigEventMetadata, sanitizePublicSourceUrl, ZIG_FETCH_TIMEOUT_MS } from "./ingestion";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { containsTargetVenue, extractPublicEventLinks, fetchZigRegionalEventLinks, filterExplicitPublicSourceUrls, getConfiguredSourceUrls, parseZigEventMetadata, sanitizePublicSourceUrl, ZIG_DRY_RUN_DISCOVERY_LIMIT, ZIG_FETCH_TIMEOUT_MS } from "./ingestion";
 
 describe("Zig Tickets adapter", () => {
   it("extrai Curvão e Praia Verde a partir do Markdown entregue sob CAPTCHA", () => {
@@ -98,6 +98,25 @@ describe("Zig Tickets adapter", () => {
     expect(ZIG_FETCH_TIMEOUT_MS).toBe(20_000);
   });
 
+  it("usa uma consulta regional curta no Dry-run, sem reduzir a descoberta real", async () => {
+    const requestedUrls: string[] = [];
+    const payload = { data: Array.from({ length: 30 }, (_, index) => ({ slug: `evento-${index}`, url: `https://zig.tickets/eventos/evento-${index}` })) };
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
+      requestedUrls.push(String(input));
+      return { ok: true, status: 200, headers: new Headers(), text: async () => JSON.stringify(payload) };
+    }));
+
+    const dryRun = await fetchZigRegionalEventLinks("Santos", { dryRun: true });
+    const realRun = await fetchZigRegionalEventLinks("Guarujá");
+
+    expect(new URL(requestedUrls[0]).searchParams.get("per_page")).toBe(String(ZIG_DRY_RUN_DISCOVERY_LIMIT));
+    expect(dryRun.urls).toHaveLength(ZIG_DRY_RUN_DISCOVERY_LIMIT);
+    expect(dryRun.dryRunSampling).toEqual({ limit: ZIG_DRY_RUN_DISCOVERY_LIMIT, discovered: 30, inspected: ZIG_DRY_RUN_DISCOVERY_LIMIT });
+    expect(new URL(requestedUrls[1]).searchParams.get("per_page")).toBe("50");
+    expect(realRun.urls).toHaveLength(30);
+    expect(realRun.dryRunSampling).toBeUndefined();
+  });
+
   it("infere Osuco pelo conteúdo quando o JSON-LD não informa venue", () => {
     const html = `<script type="application/ld+json">${JSON.stringify({ name: "Osuco Gold Edition", startDate: "2030-10-16T22:00:00-03:00", location: { address: { addressLocality: "Santos" } }, offers: { price: "80.00" } })}</script>`;
     expect(parseZigEventMetadata(html, "https://zig.tickets/eventos/osuco-gold-edition")).toMatchObject({ locationName: "Osuco", city: "Santos" });
@@ -111,5 +130,9 @@ describe("Zig Tickets adapter", () => {
     expect(containsTargetVenue("Praia Verde, Guarujá", ["praia verde"])).toBe(true);
     expect(containsTargetVenue("Casa Grande Hotel Resort, Guarujá", ["casa grande hotel resort"])).toBe(true);
     expect(containsTargetVenue("Casa Grande Hotel, Guarujá", ["casa grande hotel"])).toBe(true);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 });
