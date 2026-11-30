@@ -5,6 +5,7 @@ import * as dbModule from "./db";
 import { getDb } from "./db";
 import { extractDiscoverableInstagramLinks, discoverMonitoredBrandEventLinks } from "./instagram-pipeline";
 import { selectInstagramApifyTargets } from "./instagram-pipeline";
+import { DRY_RUN_INSTAGRAM_PROFILE_LIMIT, selectDryRunInstagramTargets } from "./instagram-pipeline";
 import { isMetaInvalidUserError, createStructuredEventRejection, fetchInstagramPosts, fetchInstagramPostsDetailed, getInstagramSessionGeneration, isInstagramTransportFailure, isMetaCredentialFailure, isMetaPermissionFailure, extractMetaGraphErrorMessage, normalizeStructuredEventDate, fetchInstagramStories, fetchApifyStoriesAndHighlights, getApifySyncTimeoutMs, getApifyActorMaxRuntimeSecs, hasApprovedAgendaText, hasRecentApifySignal, hasRegionalHashtag, INSTAGRAM_TARGETS, getInstagramTargetCity, resolveInstagramEventCity, isWithinInstagramLookback, summarizeStructuredRejections, validateStructuredInstagramEvent, buildInstagramScraperPayload, buildInstagramStoriesScraperPayload, isAgendaHighlightTitle, normalizeInstagramMediaItem, normalizeInstagramMediaPayload, createMeuLugarSandboxStoryMock, extractOcrText, buildOcrAuditEntries, shouldExtractInstagramMediaOcr, resolveInstagramVisualUrl, extractStructuredEventsForTest, limitInstagramStoriesForCost, INSTAGRAM_OCR_CONCURRENCY, validateMetaBusinessDiscoveryProfile, decodeInstagramRedirectUrl, extractInstagramRedirectedLinks, extractInstagramEventLink, persistInstagramCoverImage } from "./instagram-pipeline";
 
 it("reconhece o erro Meta code 110 sem tratá-lo como credencial expirada", () => {
@@ -53,6 +54,12 @@ describe("Instagram weekend pipeline", () => {
   it("mantém a concorrência de OCR limitada para proteger memória e rate limits", () => {
     expect(INSTAGRAM_OCR_CONCURRENCY).toBeGreaterThan(0);
     expect(INSTAGRAM_OCR_CONCURRENCY).toBeLessThanOrEqual(4);
+  });
+
+  it("limita os perfis consultados no Dry-run sem limitar a execução real", () => {
+    const targets = Array.from({ length: 15 }, (_, index) => `perfil-${index}`);
+    expect(selectDryRunInstagramTargets(targets, true)).toHaveLength(DRY_RUN_INSTAGRAM_PROFILE_LIMIT);
+    expect(selectDryRunInstagramTargets(targets, false)).toHaveLength(15);
   });
 
   beforeEach(async () => {

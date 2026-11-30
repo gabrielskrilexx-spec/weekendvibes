@@ -59,7 +59,8 @@ async function retryChunkNetwork<T>(work: () => Promise<T>, maxRetries = 2, onRe
 
 const formatMetric = (value: unknown) =>
   Number.isFinite(Number(value)) ? Number(value) : 0;
-type DryRunReport = { dryRun: true; startedAt: string; finishedAt: string; durationMs: number; totals: { read: number; filtered: number; persistable: number; duplicates: number; errors: number }; sources: Array<{ routine: "public-agenda" | "instagram-agenda"; sourceKey: string; durationMs: number; medianDurationMs: number; p95DurationMs: number; read: number; filtered: number; persistable: number; duplicates: number; sandboxRestricted?: boolean; previewMock?: boolean; errors: Array<{ sourceUrl?: string; status: number | null; message: string }>; rejectionReasons: Record<string, number> }> };
+type DryRunSampling = { sourceKey: string; limit: number; discovered: number; inspected: number };
+type DryRunReport = { dryRun: true; startedAt: string; finishedAt: string; durationMs: number; totals: { read: number; filtered: number; persistable: number; duplicates: number; errors: number }; sources: Array<{ routine: "public-agenda" | "instagram-agenda"; sourceKey: string; durationMs: number; medianDurationMs: number; p95DurationMs: number; read: number; filtered: number; persistable: number; duplicates: number; sandboxRestricted?: boolean; previewMock?: boolean; dryRunSampling?: DryRunSampling; errors: Array<{ sourceUrl?: string; status: number | null; message: string }>; rejectionReasons: Record<string, number> }> };
 
 function DryRunLoadingSkeleton() {
   return (
@@ -126,7 +127,7 @@ export default function AdminDryRunPanel() {
           try {
             const result = await retryChunkNetwork(() => runSource!.mutateAsync({ sourceKey, dryRun: true }), 2, (attempt: number) => setActiveRetry(attempt));
             const errors = result.ok ? result.errors.map((message: string) => ({ status: null, message })) : [{ status: null, message: result.message ?? "Falha sanitizada na fonte." }];
-            sourceReports.push({ routine: sourceKey === "instagram" ? "instagram-agenda" : "public-agenda", sourceKey, durationMs: result.durationMs, medianDurationMs: result.durationMs, p95DurationMs: result.durationMs, read: result.ok ? result.read : 0, filtered: result.ok ? result.ignored : 0, persistable: 0, duplicates: 0, sandboxRestricted: result.sandboxRestricted === true, previewMock: result.previewMock === true, errors, rejectionReasons: result.ok && result.ignored > 0 ? { filtered: result.ignored } : {} });
+            sourceReports.push({ routine: sourceKey === "instagram" ? "instagram-agenda" : "public-agenda", sourceKey, durationMs: result.durationMs, medianDurationMs: result.durationMs, p95DurationMs: result.durationMs, read: result.ok ? result.read : 0, filtered: result.ok ? result.ignored : 0, persistable: 0, duplicates: 0, sandboxRestricted: result.sandboxRestricted === true, previewMock: result.previewMock === true, dryRunSampling: result.ok ? result.dryRunSampling : undefined, errors, rejectionReasons: result.ok && result.ignored > 0 ? { filtered: result.ignored } : {} });
           } catch (error) {
             const durationMs = Math.max(1, Date.now() - sourceStartedAt);
             sourceReports.push({ routine: sourceKey === "instagram" ? "instagram-agenda" : "public-agenda", sourceKey, durationMs, medianDurationMs: durationMs, p95DurationMs: durationMs, read: 0, filtered: 0, persistable: 0, duplicates: 0, sandboxRestricted: false, previewMock: false, errors: [{ status: null, message: isChunkNetworkError(error) ? "Falha de Conexão após 2 tentativas." : friendlyAdminErrorMessage(error, "Falha sanitizada na fonte.") }], rejectionReasons: { fetchFailed: 1 } });
@@ -262,6 +263,11 @@ export default function AdminDryRunPanel() {
                       <p className="mt-1 text-[11px] uppercase tracking-[0.14em] text-zinc-500">
                         {source.routine} · {source.sourceKey}
                       </p>
+                      {source.dryRunSampling ? (
+                        <p className="mt-2 inline-flex rounded-full border border-cyan-300/20 bg-cyan-300/10 px-2 py-1 text-[10px] font-bold text-cyan-100" title={`Dry-run limitado a ${source.dryRunSampling.limit} itens; ${source.dryRunSampling.discovered} itens foram descobertos.`}>
+                          Amostra Dry-run: {source.dryRunSampling.inspected}/{source.dryRunSampling.discovered}
+                        </p>
+                      ) : null}
                     </div>
                     {source.errors.length > 0 ? (
                       <Tooltip>
@@ -279,45 +285,45 @@ export default function AdminDryRunPanel() {
                       />
                     )}
                   </div>
-                  <div className="mt-4 grid min-w-0 grid-cols-2 gap-3 text-sm sm:grid-cols-3 lg:grid-cols-7">
+                  <div className="mt-4 grid min-w-0 grid-cols-2 gap-4 text-sm sm:grid-cols-4">
                     <div className="min-w-0">
-                      <p className="text-zinc-500">Lidos</p>
+                      <p className="truncate text-zinc-500" title="Lidos">Lidos</p>
                       <p className="font-black text-white">
                         {formatMetric(source.read)}
                       </p>
                     </div>
                     <div className="min-w-0">
-                      <p className="text-zinc-500">Filtrados</p>
+                      <p className="truncate text-zinc-500" title="Filtrados">Filtrados</p>
                       <p className="font-black text-white">
                         {formatMetric(source.filtered)}
                       </p>
                     </div>
                     <div className="min-w-0">
-                      <p className="text-zinc-500">Persistíveis</p>
+                      <p className="truncate text-zinc-500" title="Persistíveis">Persistíveis</p>
                       <p className="font-black text-cyan-200">
                         {formatMetric(source.persistable)}
                       </p>
                     </div>
                     <div className="min-w-0">
-                      <p className="text-zinc-500">Duplicados</p>
+                      <p className="truncate text-zinc-500" title="Duplicados">Duplicados</p>
                       <p className="font-black text-white">
                         {formatMetric(source.duplicates)}
                       </p>
                     </div>
                     <div className="min-w-0">
-                      <p className="text-zinc-500">Duração</p>
+                      <p className="truncate text-zinc-500" title="Duração">Duração</p>
                       <p className="font-black text-cyan-200">
                         {formatMetric(source.durationMs)} ms
                       </p>
                     </div>
                     <div className="min-w-0">
-                      <p className="text-zinc-500">Mediana</p>
+                      <p className="truncate text-zinc-500" title="Mediana">Mediana</p>
                       <p className="font-black text-white">
                         {formatMetric(source.medianDurationMs)} ms
                       </p>
                     </div>
                     <div className="min-w-0">
-                      <p className="text-zinc-500">P95</p>
+                      <p className="truncate text-zinc-500" title="P95">P95</p>
                       <p className="font-black text-white">
                         {formatMetric(source.p95DurationMs)} ms
                       </p>
