@@ -739,8 +739,9 @@ export async function getVenuePageData(slug: string, dbOverride?: Awaited<Return
   return { ...venue, neighborhood: null, events: upcoming.filter(event => eventMatchesVenue(event, venue)) };
 }
 export function listIndexableVenueCatalogForTest() { return venueCatalogForPages(); }
-const DEFAULT_MONITORED_BRANDS = [
+export const DEFAULT_MONITORED_BRANDS = [
   { slug: "plants-santos", name: "Plants", cities: ["Santos", "Guarujá", "São Vicente", "Praia Grande", "Cubatão"], platforms: ["Instagram"], matchTerms: ["Plants", "plantssantos", "@plantssantos"] },
+  { slug: "ape-22", name: "APÊ 22", cities: ["Santos", "Guarujá"], platforms: ["Instagram", "WeTicket"], matchTerms: ["APÊ 22", "APE 22", "APÊ22", "APE22", "ape22afesta", "@ape22afesta"] },
 ];
 
 async function ensureDefaultMonitoredBrands(db: Awaited<ReturnType<typeof getDb>>) {
@@ -782,6 +783,7 @@ export async function deleteLocationAlias(id: number, dbOverride?: Awaited<Retur
 }
 
 export const DEFAULT_INGESTION_SOURCES = [
+  { sourceKey: "instagram:ape22afesta", name: "APÊ 22", kind: "instagram" as const, handle: "ape22afesta", url: "https://www.instagram.com/ape22afesta/" },
   { sourceKey: "instagram:mobydicksantos", name: "Moby House", kind: "instagram" as const, handle: "mobydicksantos", url: "https://www.instagram.com/mobydicksantos/" },
   { sourceKey: "instagram:projac.bar", name: "Projac Bar", kind: "instagram" as const, handle: "projac.bar", url: "https://www.instagram.com/projac.bar/" },
   { sourceKey: "instagram:meulugar.bar", name: "Meu Lugar Bar e Entretenimento", kind: "instagram" as const, handle: "meulugar.bar", url: "https://www.instagram.com/meulugar.bar/" },
