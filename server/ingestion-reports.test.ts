@@ -121,7 +121,7 @@ describe("freshness and source reconciliation", () => {
     expect(buildSourceReconciliationForTest([
       { sourceKey: "instagram", importedCount: 2, details: { read: 7, filtered: 3, persisted: 2, duplicates: 1, missingCoordinates: 1 } },
       { sourceKey: "instagram", importedCount: 1, details: { read: 4, filtered: 2, persisted: 1, duplicates: 2, outOfBoundsCoordinates: 1 } },
-    ])).toEqual([{ sourceKey: "instagram", read: 11, filtered: 5, persisted: 3, duplicates: 3, invalidCoordinates: 1, outOfBoundsCoordinates: 1, runs: 2 }]);
+    ])).toEqual([{ sourceKey: "instagram", read: 11, filtered: 4, persisted: 3, duplicates: 3, invalidCoordinates: 1, outOfBoundsCoordinates: 1, runs: 2 }]);
   });
 
   it("builds a source freshness view with explicit states", () => {

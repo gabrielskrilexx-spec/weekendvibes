@@ -29,6 +29,7 @@ import { listHeartbeatJobs } from "./_core/heartbeat";
 import { shouldUseSandboxMocks } from "./ingestion-preview-settings";
 import { isWafBlockedFailure } from "./ingestion";
 import { serializeIngestionCounts, serializeIngestionDetails, serializeRoutineDetails, parseJsonObjectColumn } from "./json-contracts";
+import { reconcileIngestionResult } from "./reconciliation";
 import type { RunStatus } from "../shared/domain";
 const PUBLIC_TICKETING_EVENT_TYPES = ["articket", "blackpass", "blacktag", "ingresse", "mringressos", "public_source", "sympla", "ticket360", "weticket", "zig"] as const;
 const BRAND_EVENT_TYPES_BY_PLATFORM: Record<string, readonly string[]> = {
@@ -789,11 +790,30 @@ export function buildSourceReconciliationForTest(
       outOfBoundsCoordinates: 0,
       runs: 0,
     };
-    current.read +=
-      findMetric(details, "read") || findMetric(details, "receivedPosts");
-    current.filtered += findMetric(details, "filtered");
-    current.persisted +=
-      findMetric(details, "persisted") || Number(run.importedCount ?? 0);
+    const persisted = findMetric(details, "persisted") || Number(run.importedCount ?? 0);
+    const detailsRecord = details && typeof details === "object" && !Array.isArray(details)
+      ? details as Record<string, unknown>
+      : {};
+    const reconciliation = detailsRecord.reconciliation && typeof detailsRecord.reconciliation === "object"
+      ? detailsRecord.reconciliation as Record<string, unknown>
+      : undefined;
+    const reconciliationCounts = reconciliation?.counts && typeof reconciliation.counts === "object"
+      ? reconciliation.counts as Record<string, unknown>
+      : undefined;
+    const normalized = reconcileIngestionResult({
+      read: Number(reconciliation?.read ?? (findMetric(details, "read") || findMetric(details, "receivedPosts"))),
+      filtered: Number(reconciliationCounts?.filtered ?? reconciliation?.filtered ?? findMetric(details, "filtered")),
+      persisted: Number(reconciliation?.persisted ?? persisted),
+      duplicates: Number(reconciliation?.duplicates ?? findMetric(details, "duplicates")),
+      missingCoordinates: Number(reconciliation?.missingCoordinates ?? findMetric(details, "missingCoordinates")),
+      outOfBoundsCoordinates: Number(reconciliation?.outOfBoundsCoordinates ?? findMetric(details, "outOfBoundsCoordinates")),
+      skippedByReason: reconciliation?.skippedByReason && typeof reconciliation.skippedByReason === "object"
+        ? reconciliation.skippedByReason as Record<string, number>
+        : undefined,
+    });
+    current.read += normalized.counts.read;
+    current.filtered += normalized.counts.filtered;
+    current.persisted += normalized.counts.persisted;
     current.duplicates += findMetric(details, "duplicates");
     current.invalidCoordinates += findMetric(details, "missingCoordinates");
     current.outOfBoundsCoordinates += findMetric(
@@ -1220,10 +1240,17 @@ function normalizeCounts(input: {
     input.counts?.filtered ?? Math.max(0, read - approved)
   );
   const rejection = rejectionMetrics(input.details);
+  const normalized = reconcileIngestionResult({
+    read,
+    filtered,
+    persisted,
+    duplicates: Number(input.counts?.duplicates ?? 0),
+    skippedByReason: findRecord(input.details, "rejectionReasons"),
+  });
   return {
     ...input.counts,
     read,
-    filtered,
+    filtered: normalized.counts.filtered,
     persisted,
     approved,
     structured,
@@ -1396,8 +1423,29 @@ export async function finishIngestionRun(
     );
     const counts = normalizeCounts(input);
     const serializedCounts = serializeIngestionCounts(counts);
+    const rawDetails = input.details !== undefined
+      ? (typeof input.details === "string" ? JSON.parse(input.details) : input.details as Record<string, unknown>)
+      : undefined;
+    const incomingReconciliation = rawDetails && typeof rawDetails === "object" && !Array.isArray(rawDetails) && rawDetails.reconciliation && typeof rawDetails.reconciliation === "object"
+      ? rawDetails.reconciliation as Record<string, unknown>
+      : undefined;
+    const normalizedReconciliation = incomingReconciliation ?? reconcileIngestionResult({
+      read: counts.read,
+      filtered: counts.filtered,
+      persisted: counts.persisted,
+      duplicates: counts.duplicates,
+      skippedByReason: rawDetails && typeof rawDetails === "object" && !Array.isArray(rawDetails) && rawDetails.rejectionReasons && typeof rawDetails.rejectionReasons === "object"
+        ? rawDetails.rejectionReasons as Record<string, number>
+        : undefined,
+    });
+    const effectiveStatus = input.status === "succeeded" && normalizedReconciliation.consistent === false
+      ? "partial"
+      : input.status;
+    const detailsWithReconciliation = rawDetails && typeof rawDetails === "object" && !Array.isArray(rawDetails)
+      ? { ...rawDetails, reconciliation: normalizedReconciliation }
+      : rawDetails;
     const mergedDetails = input.details !== undefined
-      ? mergeIngestionRunDetails(existing?.details, typeof input.details === "string" ? JSON.parse(input.details) : input.details as Record<string, unknown>)
+      ? mergeIngestionRunDetails(existing?.details, detailsWithReconciliation as Record<string, unknown>)
       : undefined;
     const serializedDetails =
       input.details !== undefined
@@ -1406,11 +1454,11 @@ export async function finishIngestionRun(
     await db
       .update(ingestionRuns)
       .set({
-        status: input.status,
+        status: effectiveStatus,
         importedCount: input.importedCount ?? counts.persisted,
         failedCount: input.failedCount ?? 0,
         durationMs,
-        httpStatus: input.httpStatus ?? (input.status === "failed" ? 500 : 200),
+        httpStatus: input.httpStatus ?? (effectiveStatus === "failed" ? 500 : 200),
         counts: serializedCounts,
         details: serializedDetails,
         finishedAt,

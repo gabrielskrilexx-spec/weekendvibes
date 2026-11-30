@@ -167,7 +167,7 @@ async function trackedStep<T>(routine: string, sourceKey: string, work: () => Pr
     const pipelineRetries = Number(raw.retries ?? 0);
     const pipelineHistory = Array.isArray(raw.retryHistory) ? raw.retryHistory : [];
     const retryHistory = [...pipelineHistory, ...retryState.history];
-    await finishIngestionRun(runId, { status: hasPartialFailure ? "partial" : "succeeded", importedCount: Number(raw.persisted ?? imported), counts: reconciliation.counts, details: { ...raw, rejectionReasons, reconciliation, trigger, retries: pipelineRetries + retryState.history.length, retryHistory }, routine, sourceKey });
+    await finishIngestionRun(runId, { status: hasPartialFailure || !reconciliation.consistent ? "partial" : "succeeded", importedCount: Number(raw.persisted ?? imported), counts: reconciliation.counts, details: { ...raw, rejectionReasons, reconciliation, trigger, retries: pipelineRetries + retryState.history.length, retryHistory }, routine, sourceKey });
     return result;
   } catch (error) {
     const safeErrorText = error instanceof Error ? error.message : String(error);
