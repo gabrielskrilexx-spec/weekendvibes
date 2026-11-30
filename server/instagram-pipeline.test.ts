@@ -2,7 +2,7 @@ import { describe, expect, it, beforeEach, vi } from "vitest";
 import { eq, or } from "drizzle-orm";
 import { ingestionSources } from "../drizzle/schema";
 import * as dbModule from "./db";
-import { getDb } from "./db";
+import { getDb, DEFAULT_INGESTION_SOURCES, DEFAULT_MONITORED_BRANDS } from "./db";
 import { extractDiscoverableInstagramLinks, discoverMonitoredBrandEventLinks } from "./instagram-pipeline";
 import { selectInstagramApifyTargets } from "./instagram-pipeline";
 import { DRY_RUN_INSTAGRAM_PROFILE_LIMIT, selectDryRunInstagramTargets } from "./instagram-pipeline";
@@ -161,7 +161,7 @@ describe("Instagram weekend pipeline", () => {
     const inactiveHandles = new Set(["yellowhouse_santos", "mimadafesta"]);
     const activeHandles = new Set(INSTAGRAM_TARGETS.map(target => target.username).filter(handle => !inactiveHandles.has(handle)));
     const targets = selectInstagramApifyTargets({ posts: [], failedMetaProfiles: activeHandles, forceApifyAll: true, activeHandles });
-    expect(targets).toHaveLength(15);
+    expect(targets).toHaveLength(16);
     expect(targets.map(target => target.username)).not.toContain("yellowhouse_santos");
     expect(targets.map(target => target.username)).not.toContain("mimadafesta");
   });
@@ -180,7 +180,7 @@ describe("Instagram weekend pipeline", () => {
       delete process.env.META_INSTAGRAM_TOKEN;
       delete process.env.META_INSTAGRAM_ACCOUNT_ID;
       const result = await fetchInstagramPostsDetailed({ forceApifyAll: true, trigger: "manual" });
-      expect(result).toMatchObject({ apifyDispatch: "queued", apifyTargetCount: 15 });
+      expect(result).toMatchObject({ apifyDispatch: "queued", apifyTargetCount: 16 });
       expect(dispatchSpy).toHaveBeenCalledWith({ trigger: "manual", targets: activeTargets });
     } finally {
       sourceSpy.mockRestore();
@@ -350,7 +350,7 @@ describe("Instagram weekend pipeline", () => {
 
   it("keeps all configured accounts as official Meta Business Discovery targets", () => {
     expect(INSTAGRAM_TARGETS.map(target => target.username)).toEqual([
-      "mobydicksantos", "projac.bar", "meulugar.bar", "nossoafterguaruja", "curvaosurfhouse",
+      "ape22afesta", "mobydicksantos", "projac.bar", "meulugar.bar", "nossoafterguaruja", "curvaosurfhouse",
       "flamingomusicbar", "rocketseaclub", "ativahouse", "casa412santos", "verilonguinho",
       "goatclubsantos", "praioguaruja", "botecoalmare", "doloresbarerestaurante", "plantssantos", "yellowhouse_santos", "mimadafesta",
     ]);
@@ -401,6 +401,26 @@ describe("Instagram weekend pipeline", () => {
     ]));
     const { getInstagramTargetByUsername } = await import("./instagram-pipeline");
     expect(getInstagramTargetByUsername("@plantssantos")?.name).toBe("Plants");
+  });
+
+  it("cadastra o perfil oficial do APÊ 22 com URL canônica e marca estrita", async () => {
+    const { getInstagramTargetByUsername } = await import("./instagram-pipeline");
+    expect(getInstagramTargetByUsername("@ape22afesta")).toMatchObject({
+      name: "APÊ 22",
+      username: "ape22afesta",
+      directUrl: "https://www.instagram.com/ape22afesta/",
+    });
+    expect(DEFAULT_INGESTION_SOURCES).toEqual(expect.arrayContaining([
+      expect.objectContaining({ sourceKey: "instagram:ape22afesta", kind: "instagram", handle: "ape22afesta", url: "https://www.instagram.com/ape22afesta/" }),
+    ]));
+    expect(DEFAULT_MONITORED_BRANDS).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        slug: "ape-22",
+        cities: ["Santos", "Guarujá"],
+        platforms: ["Instagram", "WeTicket"],
+        matchTerms: ["APÊ 22", "APE 22", "APÊ22", "APE22", "ape22afesta", "@ape22afesta"],
+      }),
+    ]));
   });
 
   it("filters Highlights to agenda titles and normalizes Story media", () => {

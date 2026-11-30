@@ -173,6 +173,7 @@ export function extractMetaGraphErrorMessage(body: string, status?: number) {
 }
 
 export const INSTAGRAM_TARGETS = [
+  { name: "APÊ 22", username: "ape22afesta", directUrl: "https://www.instagram.com/ape22afesta/" },
   { name: "Moby House", username: "mobydicksantos", directUrl: "https://www.instagram.com/mobydicksantos/" },
   { name: "Projac Bar", username: "projac.bar", directUrl: "https://www.instagram.com/projac.bar/" },
   { name: "Meu Lugar Bar e Entretenimento", username: "meulugar.bar", directUrl: "https://www.instagram.com/meulugar.bar/" },
