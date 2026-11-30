@@ -29,6 +29,18 @@ describe("agenda routine composition", () => {
     expect(normalizeTrackedStepResultForTest({ read: 3, filtered: 2, persisted: 1 })).toEqual({ read: 3, filtered: 2, persisted: 1 });
   });
 
+  it("persiste como partial quando filtered excede read, preservando a divergência", async () => {
+    mocks.runIngestionPipeline.mockResolvedValueOnce({ read: 108, filtered: 111, persisted: 0 });
+    await runPublicAgendaStep({ track: true });
+    expect(mocks.finishIngestionRun).toHaveBeenCalledWith(123, expect.objectContaining({
+      status: "partial",
+      counts: expect.objectContaining({ read: 108, filtered: 108 }),
+      details: expect.objectContaining({
+        reconciliation: expect.objectContaining({ consistent: false, issues: expect.arrayContaining(["filtered_exceeds_read"]) }),
+      }),
+    }));
+  });
+
   it("soma todos os motivos de rejeição no resumo da fonte", () => {
     expect(buildAutomationSourceSummariesForTest([{
       sourceKey: "public",
