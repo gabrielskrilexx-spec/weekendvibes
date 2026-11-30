@@ -35,7 +35,7 @@ export function shouldRetryExternalFetch(error: unknown, externalSignal?: AbortS
   return error instanceof ExternalFetchError && (
     error.code === "NETWORK_ERROR" ||
     error.code === "TIMEOUT" ||
-    (error.code === "HTTP_ERROR" && [502, 503, 504].includes(error.statusCode ?? 0))
+    (error.code === "HTTP_ERROR" && [429, 502, 503, 504].includes(error.statusCode ?? 0))
   );
 }
 

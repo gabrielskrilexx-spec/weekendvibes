@@ -84,6 +84,6 @@ describe("AdminDryRunPanel", () => {
     expect(markup).toContain("Fonte pública indisponível");
     expect(markup).toContain("Há 1 erro(s) sanitizado(s) em Black Pass");
     expect(markup).toContain("sem persistência");
-    expect(markup).toContain("grid-cols-2 gap-4 text-sm sm:grid-cols-4");
+    expect(markup).toContain("grid-cols-2 gap-x-6 gap-y-4 text-sm sm:grid-cols-3 lg:grid-cols-4");
   });
 });

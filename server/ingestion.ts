@@ -694,6 +694,38 @@ export function extractZigApiEventUrls(payload: unknown) {
   }).filter(url => /^https?:\/\/(?:m\.)?zig\.tickets\/(?:evento|eventos|e)\//i.test(url))));
 }
 
+/** Removes only events that listing metadata proves are outside the contract. */
+export function filterZigRegionalApiEvents(payload: unknown, now = new Date()) {
+  const root = asRecord(payload);
+  const events = Array.isArray(root.data) ? root.data : Array.isArray(payload) ? payload : [];
+  const urls: string[] = [];
+  let filtered = 0;
+  for (const item of events) {
+    const event = asRecord(item);
+    const location = asRecord(event.location);
+    const title = firstText(event.name, event.title);
+    const description = stripHtml(firstText(event.description, event.summary));
+    const city = firstText(location.city, location.addressLocality, event.city);
+    const address = firstText(location.formatted_address, event.address);
+    const searchable = `${title} ${description} ${address} ${city}`;
+    const hasKnownCity = city.trim().length > 0;
+    const regionalCity = /santos|guaruj[aá]/i.test(normalizeText(`${city} ${address}`));
+    const eventDate = firstText(event.starts_at, event.startsAt, event.startDate, event.eventDate);
+    const parsedDate = eventDate ? parseEventDateValue(eventDate)?.value : undefined;
+    const isPast = parsedDate ? new Date(parsedDate).getTime() < now.getTime() : false;
+    const hasExplicitNonEligibleGenre = /samba|pagode|sertanej|rock|mpb|teatro|com[eé]dia|exposi[cç][aã]o|gastronom/i.test(normalizeText(searchable));
+    if ((hasKnownCity && !regionalCity) || isPast || hasExplicitNonEligibleGenre) {
+      filtered += 1;
+      continue;
+    }
+    const explicit = firstText(event.url);
+    const slug = firstText(event.slug);
+    const url = explicit || (slug ? `${ZIG_PUBLIC_SITE_BASE}/evento/${encodeURIComponent(slug)}` : "");
+    if (/^https?:\/\/(?:m\.)?zig\.tickets\/(?:evento|eventos|e)\//i.test(url)) urls.push(url);
+  }
+  return { urls: Array.from(new Set(urls)), filtered };
+}
+
 function extractTicket360Field(html: string, field: string) {
   const normalized = html.replace(/\\+"/g, '"');
   const eventIndex = normalized.search(/"ev"\s*:\s*\{/i);
@@ -1676,8 +1708,10 @@ export async function fetchZigRegionalEventLinks(city: "Santos" | "Guarujá", op
     const response = await fetchExternal(`${ZIG_PUBLIC_API_BASE}/events?${query}`, { headers: { ...ZIG_REQUEST_HEADERS, accept: "application/json", origin: ZIG_PUBLIC_SITE_BASE, referer: `${ZIG_PUBLIC_SITE_BASE}/pt-BR?city=${city.toLowerCase()}` } }, ZIG_FETCH_TIMEOUT_MS, false, options.signal);
     const body = await readExternalBody(response);
     const payload = JSON.parse(body) as unknown;
-    const discoveredUrls = extractZigApiEventUrls(payload);
-    return { payload, urls: discoveredUrls.slice(0, perPage), ...(options.dryRun ? { dryRunSampling: { limit: perPage, discovered: discoveredUrls.length, inspected: Math.min(perPage, discoveredUrls.length) } } : {}) };
+    const allDiscoveredUrls = extractZigApiEventUrls(payload);
+    const filtered = filterZigRegionalApiEvents(payload);
+    const discoveredUrls = filtered.urls.length > 0 || filtered.filtered > 0 ? filtered.urls : allDiscoveredUrls;
+    return { payload, urls: discoveredUrls.slice(0, perPage), ...(options.dryRun ? { dryRunSampling: { limit: perPage, discovered: allDiscoveredUrls.length, inspected: Math.min(perPage, discoveredUrls.length) } } : {}) };
   } catch {
     return { payload: undefined, urls: [] as string[] };
   }
@@ -1917,7 +1951,8 @@ export async function discoverCandidatePages(options: IngestionPipelineOptions =
   }));
   const regionalArticketCandidates = filterArticketRegionalCandidates(directArticketCandidates, activeAliases);
   let gandayaRegionalFiltered = 0;
-  const crawlBases = bases.filter(url => !isIngresseCatalogRootUrl(url) && !isArticketEventUrl(url) && !(options.exploratoryApify && isGandayaRootUrl(url))).sort((left, right) => {
+  const zigCatalogs = bases.filter(url => publicSourceKey(url) === "public:zig" && isPublicCatalogUrl(url));
+  const crawlBases = bases.filter(url => !isIngresseCatalogRootUrl(url) && !isArticketEventUrl(url) && !(options.exploratoryApify && isGandayaRootUrl(url)) && !(options.dryRun && publicSourceKey(url) === "public:zig" && isPublicCatalogUrl(url))).sort((left, right) => {
     const leftIsSympla = publicSourceKey(left) === "public:sympla" ? 0 : 1;
     const rightIsSympla = publicSourceKey(right) === "public:sympla" ? 0 : 1;
     return leftIsSympla - rightIsSympla;
@@ -1945,7 +1980,6 @@ export async function discoverCandidatePages(options: IngestionPipelineOptions =
     gandayaRegionalFiltered += gandayaListing.regionalFiltered;
     for (const link of gandayaListing.urls) discovered.add(link);
   }
-  const zigCatalogs = crawlBases.filter(url => publicSourceKey(url) === "public:zig" && isPublicCatalogUrl(url));
   const zigRegionalPages = await fetchWithConcurrency(Array.from(new Set(zigCatalogs.map(url => /guaruja/i.test(url) ? "Guarujá" : "Santos" as const))), city => fetchZigRegionalEventLinks(city, options), Math.min(2, PUBLIC_FETCH_CONCURRENCY));
   const zigDryRunSampling = options.dryRun
     ? zigRegionalPages.reduce<{ limit: number; discovered: number; inspected: number } | undefined>((summary, result) => {

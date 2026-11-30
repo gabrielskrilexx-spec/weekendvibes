@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { containsTargetVenue, extractPublicEventLinks, fetchZigRegionalEventLinks, filterExplicitPublicSourceUrls, getConfiguredSourceUrls, parseZigEventMetadata, sanitizePublicSourceUrl, ZIG_DRY_RUN_DISCOVERY_LIMIT, ZIG_FETCH_TIMEOUT_MS } from "./ingestion";
+import { containsTargetVenue, extractPublicEventLinks, fetchZigRegionalEventLinks, filterExplicitPublicSourceUrls, filterZigRegionalApiEvents, getConfiguredSourceUrls, parseZigEventMetadata, sanitizePublicSourceUrl, ZIG_DRY_RUN_DISCOVERY_LIMIT, ZIG_FETCH_TIMEOUT_MS } from "./ingestion";
 
 describe("Zig Tickets adapter", () => {
   it("extrai Curvão e Praia Verde a partir do Markdown entregue sob CAPTCHA", () => {
@@ -115,6 +115,22 @@ describe("Zig Tickets adapter", () => {
     expect(new URL(requestedUrls[1]).searchParams.get("per_page")).toBe("50");
     expect(realRun.urls).toHaveLength(30);
     expect(realRun.dryRunSampling).toBeUndefined();
+  });
+
+  it("filtra antes do detalhe apenas cidade fora do escopo, data passada e gênero inelegível explícito", () => {
+    const result = filterZigRegionalApiEvents({ data: [
+      { slug: "funk-santos", url: "https://zig.tickets/eventos/funk-santos", title: "Baile Funk", city: "Santos", starts_at: "2030-12-01T22:00:00-03:00" },
+      { slug: "sp", url: "https://zig.tickets/eventos/sp", title: "Baile Funk", city: "São Paulo", starts_at: "2030-12-01T22:00:00-03:00" },
+      { slug: "past", url: "https://zig.tickets/eventos/past", title: "Rap no Guarujá", city: "Guarujá", starts_at: "2020-12-01T22:00:00-03:00" },
+      { slug: "pagode", url: "https://zig.tickets/eventos/pagode", title: "Pagode", city: "Santos", starts_at: "2030-12-01T22:00:00-03:00" },
+      { slug: "unknown", url: "https://zig.tickets/eventos/unknown", title: "Agenda especial", starts_at: "2030-12-01T22:00:00-03:00" },
+    ] }, new Date("2026-11-30T00:00:00Z"));
+
+    expect(result.urls).toEqual([
+      "https://zig.tickets/eventos/funk-santos",
+      "https://zig.tickets/eventos/unknown",
+    ]);
+    expect(result.filtered).toBe(3);
   });
 
   it("infere Osuco pelo conteúdo quando o JSON-LD não informa venue", () => {
