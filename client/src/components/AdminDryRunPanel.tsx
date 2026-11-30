@@ -285,7 +285,7 @@ export default function AdminDryRunPanel() {
                       />
                     )}
                   </div>
-                  <div className="mt-4 grid min-w-0 grid-cols-2 gap-4 text-sm sm:grid-cols-4">
+                  <div className="mt-4 grid min-w-0 grid-cols-2 gap-x-6 gap-y-4 text-sm sm:grid-cols-3 lg:grid-cols-4">
                     <div className="min-w-0">
                       <p className="truncate text-zinc-500" title="Lidos">Lidos</p>
                       <p className="font-black text-white">
