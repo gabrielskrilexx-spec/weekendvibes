@@ -279,44 +279,44 @@ export default function AdminDryRunPanel() {
                       />
                     )}
                   </div>
-                  <div className="mt-4 grid grid-cols-2 gap-2 text-sm sm:grid-cols-7">
-                    <div>
+                  <div className="mt-4 grid min-w-0 grid-cols-2 gap-3 text-sm sm:grid-cols-3 lg:grid-cols-7">
+                    <div className="min-w-0">
                       <p className="text-zinc-500">Lidos</p>
                       <p className="font-black text-white">
                         {formatMetric(source.read)}
                       </p>
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <p className="text-zinc-500">Filtrados</p>
                       <p className="font-black text-white">
                         {formatMetric(source.filtered)}
                       </p>
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <p className="text-zinc-500">Persistíveis</p>
                       <p className="font-black text-cyan-200">
                         {formatMetric(source.persistable)}
                       </p>
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <p className="text-zinc-500">Duplicados</p>
                       <p className="font-black text-white">
                         {formatMetric(source.duplicates)}
                       </p>
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <p className="text-zinc-500">Duração</p>
                       <p className="font-black text-cyan-200">
                         {formatMetric(source.durationMs)} ms
                       </p>
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <p className="text-zinc-500">Mediana</p>
                       <p className="font-black text-white">
                         {formatMetric(source.medianDurationMs)} ms
                       </p>
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <p className="text-zinc-500">P95</p>
                       <p className="font-black text-white">
                         {formatMetric(source.p95DurationMs)} ms

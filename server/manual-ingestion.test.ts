@@ -23,7 +23,7 @@ vi.mock("./ingestion-failure-alerts", () => ({ notifyIngestionSummary: vi.fn().m
 vi.mock("./_core/heartbeat", () => ({ listHeartbeatJobs: mocks.listHeartbeatJobs }));
 vi.mock("./ingestion-reports", () => ({ startIngestionRun: mocks.startIngestionRun, finishIngestionRun: mocks.finishIngestionRun, reconcileStaleIngestionRuns: mocks.reconcileStaleIngestionRuns }));
 
-import { getInstagramManualConfigIssue, getNextWednesdayExecution, getWednesdayRoutineStatus, runWednesdayRoutineNow, queueWednesdayRoutineNow, withChunkTimeout } from "./manual-ingestion";
+import { DRY_RUN_SOURCE_TIMEOUT_MS, getInstagramManualConfigIssue, getNextWednesdayExecution, getWednesdayRoutineStatus, runWednesdayRoutineNow, queueWednesdayRoutineNow, withChunkTimeout } from "./manual-ingestion";
 
 describe("manual Instagram configuration", () => {
   const original = {
@@ -53,8 +53,13 @@ describe("manual Instagram configuration", () => {
 });
 
 describe("chunk timeout", () => {
+  it("usa 20 segundos por fonte no Dry-run e informa o timeout efetivo", async () => {
+    expect(DRY_RUN_SOURCE_TIMEOUT_MS).toBe(20_000);
+    await expect(withChunkTimeout(new Promise(resolve => setTimeout(resolve, 50)), 5)).rejects.toThrow("Tempo limite de 1 segundo excedido");
+  });
+
   it("falha rápido quando uma fonte excede o limite configurado", async () => {
-    await expect(withChunkTimeout(new Promise(resolve => setTimeout(resolve, 50)), 5)).rejects.toThrow("Tempo limite de 8 segundos excedido");
+    await expect(withChunkTimeout(new Promise(resolve => setTimeout(resolve, 50)), 5)).rejects.toThrow("Tempo limite de 1 segundo excedido");
   });
 });
 
