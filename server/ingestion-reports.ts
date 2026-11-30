@@ -1242,8 +1242,21 @@ function normalizeCounts(input: {
 export async function setIngestionRunDetails(runId: number, details: Record<string, unknown>) {
   const db = await getDb();
   if (!db) return false;
-  await db.update(ingestionRuns).set({ details: serializeIngestionDetails(details).slice(0, 20000) }).where(eq(ingestionRuns.id, runId));
+  const [existing] = await db.select({ details: ingestionRuns.details }).from(ingestionRuns).where(eq(ingestionRuns.id, runId)).limit(1);
+  await db.update(ingestionRuns).set({ details: serializeIngestionDetails(mergeIngestionRunDetails(existing?.details, details)).slice(0, 20000) }).where(eq(ingestionRuns.id, runId));
   return true;
+}
+
+/** Atualizações de status nunca devem apagar referências do provedor já capturadas. */
+export function mergeIngestionRunDetails(existing: unknown, incoming: Record<string, unknown>) {
+  let previous: Record<string, unknown> = {};
+  try {
+    const parsed = typeof existing === "string" ? JSON.parse(existing) : existing;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) previous = parsed as Record<string, unknown>;
+  } catch {
+    // Detalhes legados inválidos não impedem a persistência dos novos dados.
+  }
+  return { ...previous, ...incoming };
 }
 
 export async function linkIngestionRunToApifyActor(input: { runId: number; actorRunId: string }) {
@@ -1303,12 +1316,12 @@ export async function reconcileExpiredIngestionRuns(options: { now?: Date; maxAg
       failedCount: 1,
       durationMs: Math.max(0, now.getTime() - new Date(run.startedAt).getTime()),
       httpStatus: 504,
-      details: JSON.stringify({
+      details: serializeIngestionDetails(mergeIngestionRunDetails(run.details, {
         error: "timeout_exceeded_2h",
         message: "A execução permaneceu aberta por mais de 2 horas e foi encerrada automaticamente.",
         reconciliation: { stale: true, timeoutExceeded: true, reason: "timeout_exceeded_2h", routine: run.routine },
         trigger: "reconciliation",
-      }).slice(0, 20000),
+      })).slice(0, 20000),
       finishedAt: now,
     }).where(and(eq(ingestionRuns.id, run.id), isNull(ingestionRuns.finishedAt), lt(ingestionRuns.startedAt, cutoff)));
     const affected = Number((result as { rowCount?: number; affectedRows?: number } | undefined)?.rowCount ?? (result as { affectedRows?: number } | undefined)?.affectedRows ?? 1);
@@ -1367,7 +1380,7 @@ export async function finishIngestionRun(
     const db = await getDb();
     if (!db) return;
     const [existing] = await db
-      .select({ startedAt: ingestionRuns.startedAt })
+      .select({ startedAt: ingestionRuns.startedAt, details: ingestionRuns.details })
       .from(ingestionRuns)
       .where(eq(ingestionRuns.id, id))
       .limit(1);
@@ -1383,9 +1396,12 @@ export async function finishIngestionRun(
     );
     const counts = normalizeCounts(input);
     const serializedCounts = serializeIngestionCounts(counts);
+    const mergedDetails = input.details !== undefined
+      ? mergeIngestionRunDetails(existing?.details, typeof input.details === "string" ? JSON.parse(input.details) : input.details as Record<string, unknown>)
+      : undefined;
     const serializedDetails =
       input.details !== undefined
-        ? serializeRoutineDetails(typeof input.details === "string" ? JSON.parse(input.details) : input.details, input.routine ?? "generic").slice(0, 20000)
+        ? serializeRoutineDetails(mergedDetails, input.routine ?? "generic").slice(0, 20000)
         : null;
     await db
       .update(ingestionRuns)

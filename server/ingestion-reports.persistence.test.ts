@@ -95,7 +95,7 @@ describe("ingestion run observability persistence", () => {
     const db = {
       select: vi.fn().mockReturnValue({
         from: vi.fn().mockReturnValue({
-          where: vi.fn().mockResolvedValue([{ id: 149, routine: "instagram-stories-async", startedAt: new Date("2026-11-24T07:00:00.000Z"), details: JSON.stringify({ status: "QUEUED" }) }]),
+          where: vi.fn().mockResolvedValue([{ id: 149, routine: "instagram-stories-async", startedAt: new Date("2026-11-24T07:00:00.000Z"), details: JSON.stringify({ status: "QUEUED", actorRunId: "actor-149", datasetId: "dataset-149" }) }]),
         }),
       }),
       update: vi.fn().mockReturnValue({ set }),
@@ -106,7 +106,7 @@ describe("ingestion run observability persistence", () => {
 
     expect(result).toMatchObject({ reconciledCount: 1, runIds: [149] });
     expect(set).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", failedCount: 1, httpStatus: 504, finishedAt: new Date("2026-11-24T10:00:00.000Z") }));
-    expect(JSON.parse(set.mock.calls[0]?.[0]?.details)).toMatchObject({ error: "timeout_exceeded_2h", reconciliation: { reason: "timeout_exceeded_2h", routine: "instagram-stories-async" } });
+    expect(JSON.parse(set.mock.calls[0]?.[0]?.details)).toMatchObject({ error: "timeout_exceeded_2h", actorRunId: "actor-149", datasetId: "dataset-149", reconciliation: { reason: "timeout_exceeded_2h", routine: "instagram-stories-async" } });
   });
 
   it("expira qualquer run aberto antigo, inclusive RUNNING e status nulo equivalente", async () => {
