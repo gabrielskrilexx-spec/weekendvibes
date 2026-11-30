@@ -1,7 +1,7 @@
 import React from "react";
 import { act, create } from "react-test-renderer";
 import { describe, expect, it, vi } from "vitest";
-import AdminSourcesPanel, { ape22SyncPresentation } from "./AdminSourcesPanel";
+import AdminSourcesPanel, { ape22SyncPresentation, syncTooltipLabel } from "./AdminSourcesPanel";
 
 const { refetch, invalidate, mutate, reactivateMutate, createMutate, mockSettingsMutate, runNowMutate, fetchMock, exportRefetch, reportQueryInputs, downloadAnchors, createObjectUrl, clipboardWrite } = vi.hoisted(() => ({ refetch: vi.fn(), invalidate: vi.fn(), mutate: vi.fn(), reactivateMutate: vi.fn(), createMutate: vi.fn(), mockSettingsMutate: vi.fn(), runNowMutate: vi.fn(), fetchMock: vi.fn(), exportRefetch: vi.fn().mockResolvedValue({ data: { items: [], total: 0 } }), reportQueryInputs: [] as unknown[], downloadAnchors: [] as Array<{ download?: string; click: () => void }>, createObjectUrl: vi.fn(() => "blob:test"), clipboardWrite: vi.fn().mockResolvedValue(undefined) }));
 const source = { id: 1, sourceKey: "instagram:mobydicksantos", name: "Moby House", kind: "instagram", handle: "mobydicksantos", url: "https://www.instagram.com/mobydicksantos/", isEnabled: 1, priority: 10, frequencyMinutes: 10080, p95LatencyThresholdMs: 3000, lastAttemptAt: new Date("2026-08-15T13:00:00Z"), lastSuccessAt: new Date("2026-08-15T12:00:00Z"), lastStatus: "failed", lastMessage: "Meta Graph API HTTP 400: Invalid user id", lastFailureReason: "ID inválido", lastExecutionFeedback: null, lastHttpStatus: 400, circuitNextAttemptAt: new Date("2026-08-16T07:00:00Z"), circuitState: "open", circuitFailureCount: 3 };
@@ -51,12 +51,23 @@ describe("AdminSourcesPanel", () => {
     expect(ape22SyncPresentation({ queryLoading: false, queryError: false, latestStatus: "failed" }).label).toBe("Falhou");
   });
 
+  it("formata o tooltip da última sincronização e informa quando não há registro", () => {
+    expect(syncTooltipLabel({ finishedAt: "2026-08-15T13:05:00.000Z" })).toContain("Última sincronização:");
+    expect(syncTooltipLabel({})).toBe("Última sincronização: ainda não registrada");
+    expect(syncTooltipLabel({ startedAt: "data inválida" })).toBe("Última sincronização: data indisponível");
+  });
+
   it("exibe o indicador visual de sincronização da marca APÊ 22", async () => {
     let tree: ReturnType<typeof create>;
     await act(async () => { tree = create(<AdminSourcesPanel />); });
     const indicator = tree!.root.findByProps({ "data-testid": "ape22-sync-status" });
     expect(indicator.props["aria-label"]).toBe("Status de sincronização do APÊ 22: Sincronizada");
     expect(JSON.stringify(tree!.toJSON())).toContain("Sincronizada");
+    const tooltipTrigger = tree!.root.findAll(node => typeof node.props["aria-label"] === "string" && node.props["aria-label"].startsWith("Última sincronização:"))[1];
+    expect(tooltipTrigger.props.title).toContain("Última sincronização:");
+    const copyButton = tree!.root.findByProps({ "aria-label": "Copiar actorRunId run_ape22_123" });
+    await act(async () => { await copyButton.props.onClick(); });
+    expect(clipboardWrite).toHaveBeenCalledWith("run_ape22_123");
   });
 
   it("exibe fonte, estado e último sucesso", async () => {
