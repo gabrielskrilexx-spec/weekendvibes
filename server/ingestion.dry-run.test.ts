@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { runIngestionPipeline } from "./ingestion";
+import { limitDryRunCandidateUrls, runIngestionPipeline } from "./ingestion";
 import { allowSourceAttempt } from "./circuit-breaker";
 
 const mocks = vi.hoisted(() => ({
@@ -26,6 +26,12 @@ vi.mock("./_core/llm", () => ({ invokeLLM: mocks.invokeLLM }));
 
 describe("public ingestion dry-run", () => {
   const originalFocus = process.env.INGESTION_FOCUS_URLS;
+
+  it("limita o enriquecimento do Zig no Dry-run e informa a amostra", () => {
+    const result = limitDryRunCandidateUrls("public:zig", Array.from({ length: 87 }, (_, index) => `https://zig.tickets/event/${index}`));
+    expect(result.urls).toHaveLength(12);
+    expect(result.sampling).toEqual({ sourceKey: "public:zig", limit: 12, discovered: 87, inspected: 12 });
+  });
 
   afterEach(() => {
     if (originalFocus === undefined) delete process.env.INGESTION_FOCUS_URLS;

@@ -1583,6 +1583,23 @@ export async function fetchMrIngressosWithRetry(url: string, init: RequestInit, 
 }
 const MR_INGRESSOS_FETCH_TIMEOUT_MS = 20_000;
 const PUBLIC_FETCH_CONCURRENCY = 6;
+export const DRY_RUN_PUBLIC_ITEM_LIMITS = { "public:zig": 12 } as const;
+
+export type DryRunSamplingSummary = {
+  sourceKey: string;
+  limit: number;
+  discovered: number;
+  inspected: number;
+};
+
+export function limitDryRunCandidateUrls(sourceKey: string, urls: string[]): { urls: string[]; sampling?: DryRunSamplingSummary } {
+  const limit = DRY_RUN_PUBLIC_ITEM_LIMITS[sourceKey as keyof typeof DRY_RUN_PUBLIC_ITEM_LIMITS];
+  if (!limit || urls.length <= limit) return { urls };
+  return {
+    urls: urls.slice(0, limit),
+    sampling: { sourceKey, limit, discovered: urls.length, inspected: limit },
+  };
+}
 
 function buildPreviewPublicMockResult(sourceKey: string, candidateCount: number, durationMs: number, dryRun: boolean) {
   return {
@@ -2162,7 +2179,10 @@ export async function runIngestionPipeline(options: IngestionPipelineOptions = {
     return matchesPublicTarget(value, sourceKey, activeAliases, activeBrands);
   };
   const discovery = await discoverCandidatePages(options, activeAliases);
-  const candidateUrls = discovery.urls;
+  const discoveredCandidateCount = discovery.urls.length;
+  const candidateSelection = dryRun ? limitDryRunCandidateUrls(options.sourceKey ?? "", discovery.urls) : { urls: discovery.urls };
+  const candidateUrls = candidateSelection.urls;
+  const dryRunSampling = candidateSelection.sampling;
   if (candidateUrls.length === 0) return { imported: 0, persisted: 0, dryRun, dryRunAcceptedEvents: 0, read: 0, filtered: 0, duplicates: 0, missingCoordinates: 0, outOfBoundsCoordinates: 0, skipped: true, reason: "Nenhuma fonte de ingestão configurada", sourceReports: [] as IngestionSourceReport[], articketRegionalFiltered: discovery.articketRegionalFiltered };
   const pages = await fetchWithConcurrency(candidateUrls, url => guardedFetchPublicPage(url, options), PUBLIC_FETCH_CONCURRENCY);
   const fulfilledPages = pages
@@ -2202,7 +2222,7 @@ export async function runIngestionPipeline(options: IngestionPipelineOptions = {
         dryRun
       );
     }
-    return { imported: 0, persisted: 0, dryRun, dryRunAcceptedEvents: 0, read: 0, filtered: 0, duplicates: 0, missingCoordinates: 0, outOfBoundsCoordinates: 0, skipped: false, discovered: candidateUrls.length, matchedSources: 0, fallbackUsed: fallbackPages.length, fetchFailures, filteredByReason, filteredSourceUrls, reason: "Nenhum evento dos locais-alvo encontrado nas fontes públicas", sourceReports: buildPublicSourceReports({ candidateUrls, pages, regionalFiltered: discovery.articketRegionalFiltered + discovery.gandayaRegionalFiltered, matchesTargetVenue }), articketRegionalFiltered: discovery.articketRegionalFiltered, gandayaRegionalFiltered: discovery.gandayaRegionalFiltered };
+    return { imported: 0, persisted: 0, dryRun, dryRunAcceptedEvents: 0, read: 0, filtered: 0, duplicates: 0, missingCoordinates: 0, outOfBoundsCoordinates: 0, skipped: false, discovered: discoveredCandidateCount, matchedSources: 0, fallbackUsed: fallbackPages.length, fetchFailures, filteredByReason, filteredSourceUrls, reason: "Nenhum evento dos locais-alvo encontrado nas fontes públicas", sourceReports: buildPublicSourceReports({ candidateUrls, pages, regionalFiltered: discovery.articketRegionalFiltered + discovery.gandayaRegionalFiltered, matchesTargetVenue }), articketRegionalFiltered: discovery.articketRegionalFiltered, gandayaRegionalFiltered: discovery.gandayaRegionalFiltered, dryRunSampling };
   }
 
   const apiStructuredEvents = sourcePages.flatMap(page => {
@@ -2310,5 +2330,5 @@ export async function runIngestionPipeline(options: IngestionPipelineOptions = {
   const contentFiltered = filteredByReason.invalidStructuredEvent + filteredByReason.pastEvent;
   const read = simulation ? 0 : persistedCount + contentFiltered + duplicates;
   const ignored = contentFiltered + duplicates;
-  return { imported, persisted: persistedCount, added: simulation ? 0 : added, updated: simulation ? 0 : updated, ignored, dryRun: simulation, dryRunAcceptedEvents, read, filtered: contentFiltered, duplicates, missingCoordinates, outOfBoundsCoordinates, skipped: false, discovered: candidateUrls.length, matchedSources: sourcePages.length, fallbackUsed: fallbackPages.length, fetchFailures, filteredByReason, filteredSourceUrls, sourceReports, articketRegionalFiltered: discovery.articketRegionalFiltered, gandayaRegionalFiltered: discovery.gandayaRegionalFiltered };
+  return { imported, persisted: persistedCount, added: simulation ? 0 : added, updated: simulation ? 0 : updated, ignored, dryRun: simulation, dryRunAcceptedEvents, read, filtered: contentFiltered, duplicates, missingCoordinates, outOfBoundsCoordinates, skipped: false, discovered: discoveredCandidateCount, matchedSources: sourcePages.length, fallbackUsed: fallbackPages.length, fetchFailures, filteredByReason, filteredSourceUrls, sourceReports, articketRegionalFiltered: discovery.articketRegionalFiltered, gandayaRegionalFiltered: discovery.gandayaRegionalFiltered, dryRunSampling };
 }

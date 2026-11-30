@@ -334,6 +334,7 @@ const ingestionChunkSuccessOutput = z.object({
   durationMs: z.number().int().nonnegative(),
   sandboxRestricted: z.boolean().optional(),
   previewMock: z.boolean().optional(),
+  dryRunSampling: z.object({ sourceKey: z.string().min(1).max(160), limit: z.number().int().positive(), discovered: z.number().int().nonnegative(), inspected: z.number().int().nonnegative() }).strict().optional(),
   accepted: z.literal(true).optional(),
   runId: z.number().int().positive().optional(),
 }).strict();
@@ -1004,7 +1005,11 @@ export const appRouter = router({
           const ignored = Number(report?.ignored ?? result.ignored ?? result.filtered ?? 0);
           const queued = result.status === "QUEUED";
           const status = queued ? "queued" : errors.length > 0 || result.skipped === true ? "partial" : "succeeded";
-          return { ok: true as const, sourceKey: raw.sourceKey, dryRun: raw.dryRun, status, read: Math.max(0, Math.trunc(read)), added: Math.max(0, Math.trunc(added)), updated: Math.max(0, Math.trunc(updated)), ignored: Math.max(0, Math.trunc(ignored)), errors, durationMs, sandboxRestricted: result.sandboxRestricted === true, previewMock: result.previewMock === true };
+          const rawSampling = result.dryRunSampling;
+          const dryRunSampling = rawSampling && typeof rawSampling === "object"
+            ? { sourceKey: String((rawSampling as { sourceKey?: unknown }).sourceKey ?? raw.sourceKey).slice(0, 160), limit: Math.max(1, Math.trunc(Number((rawSampling as { limit?: unknown }).limit ?? 1))), discovered: Math.max(0, Math.trunc(Number((rawSampling as { discovered?: unknown }).discovered ?? 0))), inspected: Math.max(0, Math.trunc(Number((rawSampling as { inspected?: unknown }).inspected ?? 0))) }
+            : undefined;
+          return { ok: true as const, sourceKey: raw.sourceKey, dryRun: raw.dryRun, status, read: Math.max(0, Math.trunc(read)), added: Math.max(0, Math.trunc(added)), updated: Math.max(0, Math.trunc(updated)), ignored: Math.max(0, Math.trunc(ignored)), errors, durationMs, sandboxRestricted: result.sandboxRestricted === true, previewMock: result.previewMock === true, dryRunSampling };
         } catch (error) {
           if (error instanceof TRPCError && error.code === "UNPROCESSABLE_CONTENT") throw error;
           const message = error instanceof Error ? error.message : "Falha interna ao processar a fonte.";

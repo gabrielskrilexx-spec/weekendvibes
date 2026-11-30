@@ -1005,7 +1005,13 @@ function logInstagramResponseDiagnostics(input: { username: string; status: numb
   });
 }
 
-export async function fetchMetaBusinessDiscoveryPostsDetailed(token: string, accountId: string, options: { dryRun?: boolean; signal?: AbortSignal } = {}): Promise<{ posts: InstagramPost[]; transportFailures: InstagramTransportFailure[] }> {
+export const DRY_RUN_INSTAGRAM_PROFILE_LIMIT = 4;
+
+export function selectDryRunInstagramTargets<T>(targets: T[], dryRun: boolean) {
+  return dryRun ? targets.slice(0, DRY_RUN_INSTAGRAM_PROFILE_LIMIT) : targets;
+}
+
+export async function fetchMetaBusinessDiscoveryPostsDetailed(token: string, accountId: string, options: { dryRun?: boolean; signal?: AbortSignal } = {}): Promise<{ posts: InstagramPost[]; transportFailures: InstagramTransportFailure[]; dryRunSampling?: { sourceKey: "instagram"; limit: number; discovered: number; inspected: number } }> {
   const posts: InstagramPost[] = [];
   const transportFailures: InstagramTransportFailure[] = [];
   const configuredSources = (await listEnabledInstagramSources()) ?? [];
@@ -1017,9 +1023,13 @@ export async function fetchMetaBusinessDiscoveryPostsDetailed(token: string, acc
     const rightPriority = configuredSources.find(source => source.handle?.replace(/^@/, "").toLowerCase() === right.username.toLowerCase())?.priority ?? 50;
     return leftPriority - rightPriority;
   });
+  const inspectedTargets = selectDryRunInstagramTargets(targets, options.dryRun === true);
+  const dryRunSampling = options.dryRun && targets.length > inspectedTargets.length
+    ? { sourceKey: "instagram" as const, limit: DRY_RUN_INSTAGRAM_PROFILE_LIMIT, discovered: targets.length, inspected: inspectedTargets.length }
+    : undefined;
   const forceRefresh = process.env.INGESTION_FORCE_INSTAGRAM === "1";
   const gracefullySkippedHandles = new Set(["mimadafesta"]);
-  for (const target of targets) {
+  for (const target of inspectedTargets) {
     const source = configuredSources.find(item => item.handle?.replace(/^@/, "").toLowerCase() === target.username.toLowerCase());
     if (source && gracefullySkippedHandles.has(target.username.toLowerCase())) {
       const message = "Perfil temporariamente ignorado: Meta Graph API retornou Invalid user id (OAuthException, code 110).";
@@ -1115,7 +1125,7 @@ export async function fetchMetaBusinessDiscoveryPostsDetailed(token: string, acc
       await markIngestionSourceResult(source.sourceKey, { status: "succeeded", message: "Business Discovery respondeu com sucesso." });
     }
   }
-  return { posts, transportFailures };
+  return { posts, transportFailures, dryRunSampling };
 }
 
 export const DEFAULT_APIFY_SYNC_TIMEOUT_MS = 60_000;
@@ -1203,7 +1213,7 @@ export async function fetchApifyStoriesAndHighlights(options: { dryRun?: boolean
 }
 
 export async function fetchInstagramPostsDetailed(options: { dryRun?: boolean; signal?: AbortSignal; forceApifyAll?: boolean; trigger?: "manual" | "scheduled" } = {}) {
-  let meta: { posts: InstagramPost[]; transportFailures: InstagramTransportFailure[] } = { posts: [], transportFailures: [] };
+  let meta: { posts: InstagramPost[]; transportFailures: InstagramTransportFailure[]; dryRunSampling?: { sourceKey: "instagram"; limit: number; discovered: number; inspected: number } } = { posts: [], transportFailures: [] };
   try {
     const token = requiredEnv("META_INSTAGRAM_TOKEN");
     const accountId = requiredEnv("META_INSTAGRAM_ACCOUNT_ID");
@@ -1260,6 +1270,7 @@ export async function fetchInstagramPostsDetailed(options: { dryRun?: boolean; s
         eligibleUsernames: eligibleApifyTargets.map(target => target.username),
         skippedUsernames: INSTAGRAM_TARGETS.filter(target => !eligibleApifyTargets.some(candidate => candidate.username === target.username)).map(target => target.username),
       },
+      dryRunSampling: meta.dryRunSampling,
     };
   }
   const apifyTargets = eligibleApifyTargets;
@@ -1586,6 +1597,7 @@ export async function runInstagramPipeline(options: InstagramPipelineOptions = {
     apifyTargetUsernames: "apifyTargetUsernames" in fetched ? fetched.apifyTargetUsernames : undefined,
     apifyRunId: "apifyRunId" in fetched ? fetched.apifyRunId : undefined,
     apifyIngestionRunId: "ingestionRunId" in fetched ? fetched.ingestionRunId : undefined,
+    dryRunSampling: "dryRunSampling" in fetched ? fetched.dryRunSampling : undefined,
     quotaExceeded: "providerIssue" in fetched && (fetched as { providerIssue?: InstagramProviderIssue }).providerIssue?.code === "APIFY_QUOTA_EXCEEDED",
     transportFailures: fetched.transportFailures,
     ocrAudit: buildOcrAuditEntries(ocrAuditCandidates),
