@@ -1,11 +1,12 @@
 import React from "react";
 import { act, create } from "react-test-renderer";
 import { describe, expect, it, vi } from "vitest";
-import AdminSourcesPanel from "./AdminSourcesPanel";
+import AdminSourcesPanel, { ape22SyncPresentation } from "./AdminSourcesPanel";
 
 const { refetch, invalidate, mutate, reactivateMutate, createMutate, mockSettingsMutate, runNowMutate, fetchMock, exportRefetch, reportQueryInputs, downloadAnchors, createObjectUrl, clipboardWrite } = vi.hoisted(() => ({ refetch: vi.fn(), invalidate: vi.fn(), mutate: vi.fn(), reactivateMutate: vi.fn(), createMutate: vi.fn(), mockSettingsMutate: vi.fn(), runNowMutate: vi.fn(), fetchMock: vi.fn(), exportRefetch: vi.fn().mockResolvedValue({ data: { items: [], total: 0 } }), reportQueryInputs: [] as unknown[], downloadAnchors: [] as Array<{ download?: string; click: () => void }>, createObjectUrl: vi.fn(() => "blob:test"), clipboardWrite: vi.fn().mockResolvedValue(undefined) }));
 const source = { id: 1, sourceKey: "instagram:mobydicksantos", name: "Moby House", kind: "instagram", handle: "mobydicksantos", url: "https://www.instagram.com/mobydicksantos/", isEnabled: 1, priority: 10, frequencyMinutes: 10080, p95LatencyThresholdMs: 3000, lastAttemptAt: new Date("2026-08-15T13:00:00Z"), lastSuccessAt: new Date("2026-08-15T12:00:00Z"), lastStatus: "failed", lastMessage: "Meta Graph API HTTP 400: Invalid user id", lastFailureReason: "ID inválido", lastExecutionFeedback: null, lastHttpStatus: 400, circuitNextAttemptAt: new Date("2026-08-16T07:00:00Z"), circuitState: "open", circuitFailureCount: 3 };
 const closedSource = { ...source, id: 2, sourceKey: "public:closed", name: "Fonte Saudável", kind: "public", handle: null, url: "https://example.com/agenda", lastStatus: "succeeded", lastMessage: "Sucesso: 10 eventos lidos, 2 persistidos.", lastExecutionFeedback: "Sucesso: 10 eventos lidos, 2 persistidos.", lastFailureReason: null, lastHttpStatus: 200, circuitNextAttemptAt: null, circuitState: "closed", circuitFailureCount: 0 };
+const ape22Source = { ...closedSource, id: 3, sourceKey: "instagram:ape22afesta", name: "APÊ 22", kind: "instagram", handle: "ape22afesta", url: "https://www.instagram.com/ape22afesta/", lastStatus: "succeeded" };
 vi.stubGlobal("fetch", fetchMock);
 vi.stubGlobal("Blob", class TestBlob { constructor(public parts: unknown[], public options: unknown) {} });
 vi.stubGlobal("URL", { createObjectURL: createObjectUrl, revokeObjectURL: vi.fn() });
@@ -19,8 +20,8 @@ vi.mock("@/lib/trpc", () => ({
       setMockSettings: { useMutation: () => ({ isPending: false, mutate: mockSettingsMutate }) },
     },
     ingestionSources: {
-      list: { useQuery: (input?: { openOnly?: boolean; failureCategory?: string }) => ({ data: [source, closedSource].filter(item => (!input?.openOnly || item.circuitState === "open") && (!input?.failureCategory || (input.failureCategory === "meta110" && item.lastHttpStatus === 400))), isLoading: false, isError: false, isFetching: false, refetch }) },
-      syncStatus: { useQuery: () => ({ data: [{ username: "mobydicksantos", actorRunId: "run_moby_123", status: "running", providerStatus: "RUNNING", startedAt: "2026-08-15T13:00:00.000Z", finishedAt: null }], isLoading: false, isError: false }) },
+      list: { useQuery: (input?: { openOnly?: boolean; failureCategory?: string }) => ({ data: [source, closedSource, ape22Source].filter(item => (!input?.openOnly || item.circuitState === "open") && (!input?.failureCategory || (input.failureCategory === "meta110" && item.lastHttpStatus === 400))), isLoading: false, isError: false, isFetching: false, refetch }) },
+      syncStatus: { useQuery: () => ({ data: [{ username: "mobydicksantos", actorRunId: "run_moby_123", status: "running", providerStatus: "RUNNING", startedAt: "2026-08-15T13:00:00.000Z", finishedAt: null }, { username: "ape22afesta", actorRunId: "run_ape22_123", status: "succeeded", providerStatus: "SUCCEEDED", startedAt: "2026-08-15T13:00:00.000Z", finishedAt: "2026-08-15T13:05:00.000Z" }], isLoading: false, isError: false }) },
       summary: { useQuery: () => ({ data: { active: 2, open: 1, waf: 0, meta110: 1, network: 0 }, isLoading: false }) },
       consolidatedReport: { useQuery: () => ({ data: undefined, isFetching: false, refetch: () => Promise.resolve({ data: { generatedAt: "2026-10-16T12:00:00.000Z", totalSources: 2, activeSources: 1, pausedSources: 1, sources: [] } }) }) },
       consolidatedCsvExport: { useQuery: () => ({ data: undefined, isFetching: false, refetch: () => Promise.resolve({ data: { filename: "catalogo_consolidado_2026-10-16.csv", contentType: "text/csv;charset=utf-8", csv: "\uFEFFsourceKey,nome\r\n\"public:agenda\",\"Agenda \"\"Litoral\"\"\"\r\n" } }) }) },
@@ -43,6 +44,21 @@ vi.mock("@/lib/trpc", () => ({
 }));
 
 describe("AdminSourcesPanel", () => {
+  it("mapeia estados do indicador da APÊ 22 sem esconder falhas de diagnóstico", () => {
+    expect(ape22SyncPresentation({ queryLoading: true, queryError: false }).label).toBe("Consultando");
+    expect(ape22SyncPresentation({ queryLoading: false, queryError: true }).label).toBe("Indisponível");
+    expect(ape22SyncPresentation({ queryLoading: false, queryError: false, latestStatus: "succeeded" }).label).toBe("Sincronizada");
+    expect(ape22SyncPresentation({ queryLoading: false, queryError: false, latestStatus: "failed" }).label).toBe("Falhou");
+  });
+
+  it("exibe o indicador visual de sincronização da marca APÊ 22", async () => {
+    let tree: ReturnType<typeof create>;
+    await act(async () => { tree = create(<AdminSourcesPanel />); });
+    const indicator = tree!.root.findByProps({ "data-testid": "ape22-sync-status" });
+    expect(indicator.props["aria-label"]).toBe("Status de sincronização do APÊ 22: Sincronizada");
+    expect(JSON.stringify(tree!.toJSON())).toContain("Sincronizada");
+  });
+
   it("exibe fonte, estado e último sucesso", async () => {
     let tree: ReturnType<typeof create>;
     await act(async () => { tree = create(<AdminSourcesPanel />); });
