@@ -740,7 +740,7 @@ export async function getVenuePageData(slug: string, dbOverride?: Awaited<Return
 }
 export function listIndexableVenueCatalogForTest() { return venueCatalogForPages(); }
 export const DEFAULT_MONITORED_BRANDS = [
-  { slug: "plants-santos", name: "Plants", cities: ["Santos", "Guarujá", "São Vicente", "Praia Grande", "Cubatão"], platforms: ["Instagram"], matchTerms: ["Plants", "plantssantos", "@plantssantos"] },
+  { slug: "plants-santos", name: "Plants", cities: ["Santos", "Guarujá"], platforms: ["Instagram", "Gandaya"], matchTerms: ["Plants", "plantssantos", "@plantssantos"] },
   { slug: "ape-22", name: "APÊ 22", cities: ["Santos", "Guarujá"], platforms: ["Instagram", "WeTicket"], matchTerms: ["APÊ 22", "APE 22", "APÊ22", "APE22", "ape22afesta", "@ape22afesta"] },
 ];
 

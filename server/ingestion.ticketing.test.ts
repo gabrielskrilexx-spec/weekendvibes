@@ -18,6 +18,9 @@ describe("adapters de ticketeiras oficiais", () => {
     expect(matchesPublicTarget("Nosso After GTA VI Edition — Praça Dr. Walter Belian, Guarujá", "public:ingresse", [], nossoAfter)).toBe(true);
     const instagramBrand = [{ name: "Nosso After", cities: ["Guarujá", "Santos"], platforms: ["Instagram"], matchTerms: ["nossoafterguaruja"] }];
     expect(getMonitoredPublicBrand("nossoafterguaruja agenda", "instagram:nossoafterguaruja", instagramBrand)?.name).toBe("Nosso After");
+    const plants = [{ slug: "plants-santos", name: "Plants", cities: ["Santos", "Guarujá"], platforms: ["Instagram", "Gandaya"], matchTerms: ["Plants", "plantssantos", "@plantssantos"] }];
+    expect(getMonitoredPublicBrand("Plants — evento em Santos", "public:gandaya", plants)?.name).toBe("Plants");
+    expect(getMonitoredPublicBrand("Plants — evento em Santos", "public:zig", plants)).toBeUndefined();
   });
 
   it("gera identidade consistente para edições da mesma marca monitorada", () => {

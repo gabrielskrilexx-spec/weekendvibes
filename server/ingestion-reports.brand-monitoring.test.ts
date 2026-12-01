@@ -3,7 +3,7 @@ import { aggregateBrandMonitoringMetrics } from "./ingestion-reports";
 
 describe("aggregateBrandMonitoringMetrics", () => {
   const brands = [
-    { id: 2, name: "Plants", slug: "plants-santos", platforms: ["Instagram"], cities: ["Santos", "Guarujá", "São Vicente", "Praia Grande", "Cubatão"], matchTerms: ["Plants", "plantssantos", "@plantssantos"], isActive: 1 },
+    { id: 2, name: "Plants", slug: "plants-santos", platforms: ["Instagram", "Gandaya"], cities: ["Santos", "Guarujá"], matchTerms: ["Plants", "plantssantos", "@plantssantos"], isActive: 1 },
     { id: 1, name: "Nosso After", slug: "nosso-after", platforms: ["Instagram", "Bilheterias itinerantes"], cities: ["Guarujá", "Santos"], matchTerms: ["nossoafterguaruja"], isActive: 1 },
   ];
 
@@ -16,14 +16,14 @@ describe("aggregateBrandMonitoringMetrics", () => {
     ];
 
     expect(aggregateBrandMonitoringMetrics(brands, rows)).toEqual([
-      expect.objectContaining({ id: 2, name: "Plants", slug: "plants-santos", platforms: ["Instagram"], cities: ["Santos", "Guarujá", "São Vicente", "Praia Grande", "Cubatão"], matchTerms: ["Plants", "plantssantos", "@plantssantos"], isActive: true, editionsDetected: 1, rescrapes: 1, latestEditionDate: "2026-12-11T01:00:00.000Z", lastDetectedAt: "2026-11-02T00:00:00.000Z" }),
+      expect.objectContaining({ id: 2, name: "Plants", slug: "plants-santos", platforms: ["Instagram", "Gandaya"], cities: ["Santos", "Guarujá"], matchTerms: ["Plants", "plantssantos", "@plantssantos"], isActive: true, editionsDetected: 1, rescrapes: 1, latestEditionDate: "2026-12-11T01:00:00.000Z", lastDetectedAt: "2026-11-02T00:00:00.000Z" }),
       expect.objectContaining({ id: 1, name: "Nosso After", slug: "nosso-after", isActive: true, editionsDetected: 1, rescrapes: 0, latestEditionDate: "2026-12-14T01:00:00.000Z", lastDetectedAt: "2026-11-03T00:00:00.000Z" }),
     ]);
   });
 
   it("returns zeroed metrics for newly monitored brands", () => {
     expect(aggregateBrandMonitoringMetrics([brands[0]], [])).toEqual([
-      { id: 2, name: "Plants", slug: "plants-santos", platforms: ["Instagram"], cities: ["Santos", "Guarujá", "São Vicente", "Praia Grande", "Cubatão"], matchTerms: ["Plants", "plantssantos", "@plantssantos"], isActive: true, editionsDetected: 0, rescrapes: 0, latestEditionDate: null, lastDetectedAt: null },
+      { id: 2, name: "Plants", slug: "plants-santos", platforms: ["Instagram", "Gandaya"], cities: ["Santos", "Guarujá"], matchTerms: ["Plants", "plantssantos", "@plantssantos"], isActive: true, editionsDetected: 0, rescrapes: 0, latestEditionDate: null, lastDetectedAt: null },
     ]);
   });
 });
