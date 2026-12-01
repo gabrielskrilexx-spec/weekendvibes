@@ -102,6 +102,9 @@ describe("Gandaya public adapter", () => {
           { alias: "evento-rio", title: "Evento Rio" },
         ]), { status: 200, headers: { "content-type": "application/json" } });
       }
+      if (url.includes("/search?")) {
+        return new Response(JSON.stringify({ events: [] }), { status: 200, headers: { "content-type": "application/json" } });
+      }
       const alias = url.split("/").at(-1);
       const detail = alias === "sorry-project-46c6"
         ? { alias, title: "Sorry Project", date: { startDate: "2026-12-05T01:00:00.000Z" }, location: { name: "Centro Histórico de Santos", address: "Centro, Santos - SP" } }
@@ -124,6 +127,25 @@ describe("Gandaya public adapter", () => {
     }
   });
 
+  it("recupera alias regional omitido da listagem pelo endpoint público de busca", async () => {
+    const originalFetch = globalThis.fetch;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/events/list")) return new Response(JSON.stringify([]), { status: 200, headers: { "content-type": "application/json" } });
+      if (url.includes("/search?term=Santos")) return new Response(JSON.stringify({ events: [{ alias: "plants-santos-beats-edition-c057", title: "Plants Santos Beats Edition" }] }), { status: 200, headers: { "content-type": "application/json" } });
+      if (url.includes("/search?term=Guaruj")) return new Response(JSON.stringify({ events: [] }), { status: 200, headers: { "content-type": "application/json" } });
+      return new Response(JSON.stringify({ alias: "plants-santos-beats-edition-c057", title: "Plants Santos Beats Edition", description: "", date: { startDate: "2099-12-05T23:00:00.000Z" }, location: { name: "Verilonguinho", address: "Rua do Comércio, 72 - Centro, Santos - SP" } }), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await expect(fetchGandayaRegionalEventLinks()).resolves.toMatchObject({
+        urls: ["https://gandaya.dance/events/plants-santos-beats-edition-c057"], listingCount: 1, regionalAliases: 1, missingGenre: 1, status: "succeeded",
+      });
+    } finally {
+      vi.stubGlobal("fetch", originalFetch);
+    }
+  });
+
   it("marca truncamento quando a quinta página ainda informa cursor seguinte", async () => {
     const originalFetch = globalThis.fetch;
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
@@ -135,6 +157,7 @@ describe("Gandaya public adapter", () => {
           pagination: { hasMore: true, nextCursor: `cursor-${page + 1}` },
         }), { status: 200, headers: { "content-type": "application/json" } });
       }
+      if (url.includes("/search?")) return new Response(JSON.stringify({ events: [] }), { status: 200, headers: { "content-type": "application/json" } });
       return new Response(JSON.stringify({
         alias: "evento-santos",
         title: "Evento Santos",

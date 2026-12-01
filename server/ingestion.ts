@@ -246,6 +246,7 @@ const GANDAYA_API_BASE = "https://api.gandaya.dance";
 export const GANDAYA_FETCH_TIMEOUT_MS = 20_000;
 export const GANDAYA_REGIONAL_CITIES = ["Santos", "Guarujá"] as const;
 const GANDAYA_LISTING_PAGE_SIZE = 100;
+const GANDAYA_SEARCH_TERMS = ["Santos", "Guarujá"] as const;
 
 function normalizeRegionalCity(value: string) {
   const normalized = normalizeText(value);
@@ -862,6 +863,25 @@ function readGandayaPagination(payload: unknown) {
   return { cursor, hasMore };
 }
 
+async function fetchGandayaSearchAliases(options: { signal?: AbortSignal } = {}) {
+  const aliases = new Set<string>();
+  for (const term of GANDAYA_SEARCH_TERMS) {
+    const response = await fetchExternal(`${GANDAYA_API_BASE}/search?term=${encodeURIComponent(term)}&skip=0&take=50`, {
+      headers: { accept: "application/json", "user-agent": "WeekendVibes/1.0", "cache-control": "no-cache" },
+    }, GANDAYA_FETCH_TIMEOUT_MS, false, options.signal);
+    const payload = parseGandayaListingPayload(await readExternalBody(response));
+    const events = payload && typeof payload === "object" && Array.isArray((payload as { events?: unknown }).events)
+      ? (payload as { events: unknown[] }).events
+      : [];
+    for (const event of events) {
+      if (!event || typeof event !== "object") continue;
+      const alias = String((event as { alias?: unknown }).alias ?? "").trim();
+      if (alias) aliases.add(alias);
+    }
+  }
+  return aliases;
+}
+
 async function fetchGandayaEventDetail(alias: string, options: { signal?: AbortSignal } = {}) {
   const response = await fetchExternal(`${GANDAYA_API_BASE}/events/${encodeURIComponent(alias)}`, {
     headers: { accept: "application/json", "user-agent": "WeekendVibes/1.0", "cache-control": "no-cache" },
@@ -895,7 +915,10 @@ export async function fetchGandayaRegionalEventLinks(options: { signal?: AbortSi
       cursor = pagination.cursor;
       if (page === 4) truncated = true;
     }
-    const aliases = Array.from(new Set(allEvents.map(event => typeof event.alias === "string" ? event.alias.trim() : "").filter(Boolean)));
+    const aliases = Array.from(new Set([
+      ...allEvents.map(event => typeof event.alias === "string" ? event.alias.trim() : "").filter(Boolean),
+      ...Array.from(await fetchGandayaSearchAliases(options)),
+    ]));
     const details = await fetchWithConcurrency(aliases, alias => fetchGandayaEventDetail(alias, options), 8);
     const regional = new Set<string>();
     let detailFailures = 0;
