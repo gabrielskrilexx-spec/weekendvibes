@@ -55,6 +55,7 @@ import {
   getVenuePageData,
   recordEngagementEvent,
   listEngagementRanking,
+  getInstagramAttributionSummary,
   getPushDiagnostics,
   recordPushDispatch,
   listExactDuplicateDiagnostics,
@@ -1591,6 +1592,11 @@ export const appRouter = router({
   engagement: router({
     track: publicProcedure.input(z.object({ eventType: z.enum(["event_share_clicked", "ticket_cta_clicked"]), eventId: z.number().int().positive().optional(), venueSlug: z.string().trim().max(180).optional(), channel: z.enum(["native", "clipboard"]).optional(), source: z.enum(["card", "detail", "mobile_bar"]).optional() }).strict()).mutation(async ({ input }) => { void recordEngagementEvent(input); return { ok: true as const }; }),
     ranking: adminOnly.input(z.object({ days: z.union([z.literal(7), z.literal(14)]).default(7) }).optional()).query(({ input }) => listEngagementRanking(input?.days ?? 7)),
+  }),
+  analytics: router({
+    instagramAttribution: adminOnly
+      .output(z.object({ today: z.number().int().nonnegative(), last7Days: z.number().int().nonnegative(), total: z.number().int().nonnegative(), ticketClicks: z.number().int().nonnegative(), clickRate: z.number().nonnegative(), byMedium: z.array(z.object({ medium: z.string(), total: z.number().int().nonnegative() }).strict()).max(100) }).strict())
+      .query(() => getInstagramAttributionSummary()),
   }),
   events: router({
     list: publicProcedure

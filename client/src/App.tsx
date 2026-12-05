@@ -12,7 +12,7 @@ import Legal from "@/pages/Legal";
 import CookieConsent from "./components/CookieConsent";
 import LegalConsentGate from "./components/LegalConsentGate";
 import PwaInstallPrompt from "./components/PwaInstallPrompt";
-import { trackWebAnalytics } from "@/lib/analytics";
+import { captureInstagramAttribution, trackWebAnalytics } from "@/lib/analytics";
 
 const EventDetail = lazy(() => import("@/pages/EventDetail"));
 const Admin = lazy(() => import("@/pages/Admin"));
@@ -30,6 +30,7 @@ function RouteLoading() {
 
 function Router() {
   const [location] = useLocation();
+  useEffect(() => { captureInstagramAttribution(); }, []);
   useEffect(() => { trackWebAnalytics("page_view", location.split(/[?#]/, 1)[0] || "/"); }, [location]);
   return (
     <Suspense fallback={<RouteLoading />}>

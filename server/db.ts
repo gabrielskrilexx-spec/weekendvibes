@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, like, lt, lte, or, sql } from "drizzle-orm";
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
-import { Event, IngestionRun, InsertEvent, InsertUser, events, users, appSettings, operationalAlerts, InsertOperationalAlert, OperationalAlert, eventFavorites, eventReminders, locationAliases, LocationAlias, ingestionSources, IngestionSource, ingestionSourceHandleAuditLogs, ingestionSourceActionAuditLogs, geocodingJobs, geocodingAuditLogs, ingestionPayloadCache, IngestionPayloadCache, apifyDailyUsage, rateLimitBuckets, apifyProcessedItems, eventPriceHistory, ingestionRuns, systemHealthTransitions, catalogSnapshots, ingestionLeases, adminMagicLinks, monitoredBrands, MonitoredBrand, pushSubscriptions, pushDispatches, engagementEvents, discoveredEventCandidates } from "../drizzle/schema";
+import { Event, IngestionRun, InsertEvent, InsertUser, events, users, appSettings, operationalAlerts, InsertOperationalAlert, OperationalAlert, eventFavorites, eventReminders, locationAliases, LocationAlias, ingestionSources, IngestionSource, ingestionSourceHandleAuditLogs, ingestionSourceActionAuditLogs, geocodingJobs, geocodingAuditLogs, ingestionPayloadCache, IngestionPayloadCache, apifyDailyUsage, rateLimitBuckets, apifyProcessedItems, eventPriceHistory, ingestionRuns, systemHealthTransitions, catalogSnapshots, ingestionLeases, adminMagicLinks, monitoredBrands, MonitoredBrand, pushSubscriptions, pushDispatches, engagementEvents, siteVisits, discoveredEventCandidates } from "../drizzle/schema";
 import { extractNeighborhood, geocodingAddressHash, normalizeLocationText } from "./location";
 import { ENV } from './_core/env';
 import { buildDailyTelemetrySeries, calculateSystemHealthStatus, normalizeObservabilityPeriod, summarizeTelemetryTrend } from "./observability";
@@ -1507,6 +1507,35 @@ export async function listEngagementRanking(days = 7, dbOverride?: Awaited<Retur
   const count = (key: "eventId" | "venueSlug") => Array.from(rows.reduce((map, row) => { const value = row[key]; if (value == null) return map; map.set(String(value), (map.get(String(value)) ?? 0) + 1); return map; }, new Map<string, number>()).entries()).sort((a,b) => b[1]-a[1]).slice(0, 10).map(([id, total]) => ({ id, total }));
   return { events: count("eventId"), venues: count("venueSlug") };
 }
+export type SiteVisitInput = { eventType: "page_view" | "ticket_click"; sessionId: string; source?: string; medium?: string; campaign?: string; referrer?: string; path?: string; eventId?: number };
+const cleanAttribution = (value: unknown, max: number) => typeof value === "string" ? value.trim().slice(0, max) || null : null;
+export async function recordSiteVisit(input: SiteVisitInput, dbOverride?: Awaited<ReturnType<typeof getDb>>) {
+  const db = dbOverride ?? await getDb();
+  if (!db || !input.sessionId) return false;
+  const values = { eventType: input.eventType, sessionId: input.sessionId.slice(0, 96), source: cleanAttribution(input.source, 80), medium: cleanAttribution(input.medium, 80), campaign: cleanAttribution(input.campaign, 160), referrer: cleanAttribution(input.referrer, 1000), path: cleanAttribution(input.path, 220), eventId: input.eventId ?? null };
+  if (input.eventType === "page_view") {
+    const existing = await db.select({ id: siteVisits.id }).from(siteVisits).where(and(eq(siteVisits.sessionId, values.sessionId), eq(siteVisits.eventType, "page_view"))).limit(1);
+    if (existing.length) return false;
+  }
+  await db.insert(siteVisits).values(values);
+  return true;
+}
+
+export async function getInstagramAttributionSummary(dbOverride?: Awaited<ReturnType<typeof getDb>>) {
+  const db = dbOverride ?? await getDb();
+  const empty = { today: 0, last7Days: 0, total: 0, ticketClicks: 0, clickRate: 0, byMedium: [] as Array<{ medium: string; total: number }> };
+  if (!db) return empty;
+  const rows = await db.select().from(siteVisits).where(or(eq(siteVisits.source, "instagram"), eq(siteVisits.source, "Instagram")));
+  const todayStart = saoPauloDayStartUtc(new Date());
+  const sevenDaysAgo = Date.now() - 7 * 86400000;
+  const pageViews = rows.filter(row => row.eventType === "page_view");
+  const clicks = rows.filter(row => row.eventType === "ticket_click");
+  const byMedium = Array.from(pageViews.reduce((map, row) => { const medium = row.medium || "(sem UTM medium)"; map.set(medium, (map.get(medium) ?? 0) + 1); return map; }, new Map<string, number>()).entries()).sort((a, b) => b[1] - a[1]).map(([medium, total]) => ({ medium, total }));
+  const today = pageViews.filter(row => row.createdAt >= todayStart).length;
+  const last7Days = pageViews.filter(row => row.createdAt.getTime() >= sevenDaysAgo).length;
+  return { today, last7Days, total: pageViews.length, ticketClicks: clicks.length, clickRate: pageViews.length ? Number((clicks.length / pageViews.length * 100).toFixed(1)) : 0, byMedium };
+}
+
 export function eventIdentityKey(sourceUrl: string, eventDate: Date | string) {
   return `${sourceUrl}|${new Date(eventDate).toISOString().slice(0, 10)}`;
 }

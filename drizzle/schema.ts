@@ -607,3 +607,23 @@ export const engagementEvents = pgTable("engagementEvents", {
   venueIdx: index("engagement_events_venue_idx").on(table.venueSlug, table.eventType),
 }));
 export type EngagementEvent = typeof engagementEvents.$inferSelect;
+
+/** Session-scoped attribution and outbound conversion events. No personal identifiers are stored. */
+export const siteVisits = pgTable("siteVisits", {
+  id: serial("id").primaryKey(),
+  eventType: varchar("eventType", { length: 32 }).notNull(),
+  sessionId: varchar("sessionId", { length: 96 }).notNull(),
+  source: varchar("source", { length: 80 }),
+  medium: varchar("medium", { length: 80 }),
+  campaign: varchar("campaign", { length: 160 }),
+  referrer: varchar("referrer", { length: 1000 }),
+  path: varchar("path", { length: 220 }),
+  eventId: integer("eventId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, table => ({
+  sessionPageviewIdx: index("siteVisits_session_pageview_idx").on(table.sessionId, table.eventType),
+  sourceCreatedIdx: index("siteVisits_source_created_idx").on(table.source, table.createdAt),
+  eventCreatedIdx: index("siteVisits_event_created_idx").on(table.eventId, table.createdAt),
+}));
+export type SiteVisit = typeof siteVisits.$inferSelect;
+export type InsertSiteVisit = typeof siteVisits.$inferInsert;
