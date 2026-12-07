@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { formatArticketSourceName } from "./db";
-import { ARTICKET_FETCH_TIMEOUT_MS, BLACKPASS_FETCH_TIMEOUT_MS, BLUE_MED_FETCH_TIMEOUT_MS, buildPublicEventIdentity, containsTargetVenue, discoverArticketEventLinks, EVENTOS_LITORAL_FETCH_TIMEOUT_MS, extractMrIngressosListingEvents, extractPublicEventLinks, filterArticketRegionalCandidates, getIngresseFetchTimeoutMs, getMonitoredPublicBrand, getTrackedPublicBrand, isArticketRegionalCandidate, matchesPublicTarget, matchesTrackedPublicBrand, PARQUE_VALONGO_FETCH_TIMEOUT_MS, parseArticketEventMetadata, parseBlackPassCatalogEvent, parseBlackPassEventMetadata, parseBlueMedAgendaEvents, parseEventosLitoralOrganizerMetadata, parseMrIngressosEventMetadata, parseParqueValongoEventMetadata, parseSymplaEventMetadata, parseTicket360EventMetadata, parseTicketingEventMetadata, parseWeTicketEventMetadata, publicSourceKey, SYMPLA_FETCH_TIMEOUT_MS, WETICKET_FETCH_TIMEOUT_MS } from "./ingestion";
+import { ARTICKET_FETCH_TIMEOUT_MS, BLACKPASS_FETCH_TIMEOUT_MS, BLUE_MED_FETCH_TIMEOUT_MS, buildPublicEventIdentity, containsTargetVenue, discoverArticketEventLinks, EVENTOS_LITORAL_FETCH_TIMEOUT_MS, extractMrIngressosListingEvents, extractPublicEventLinks, filterArticketRegionalCandidates, getIngresseFetchTimeoutMs, getMonitoredPublicBrand, getPublicCatalogFallbackUrls, getTrackedPublicBrand, isArticketRegionalCandidate, matchesPublicTarget, matchesTrackedPublicBrand, PARQUE_VALONGO_FETCH_TIMEOUT_MS, parseArticketEventMetadata, parseBlackPassCatalogEvent, parseBlackPassEventMetadata, parseBlueMedAgendaEvents, parseEventosLitoralOrganizerMetadata, parseMrIngressosEventMetadata, parseParqueValongoEventMetadata, parseSymplaEventMetadata, parseTicket360EventMetadata, parseTicketingEventMetadata, parseWeTicketEventMetadata, publicSourceKey, SYMPLA_FETCH_TIMEOUT_MS, WETICKET_FETCH_TIMEOUT_MS } from "./ingestion";
 
 describe("adapters de ticketeiras oficiais", () => {
   it("reconhece marcas monitoradas dinamicamente só nas plataformas configuradas", () => {
@@ -117,6 +117,15 @@ describe("adapters de ticketeiras oficiais", () => {
   it("descobre rotas Black Pass no HTML e em atributos incorporados", () => {
     const html = `<a href="/event/700">Jungle Room</a><div data-url="/event/692"></div>`;
     expect(extractPublicEventLinks(html, "https://blackpass.com.br/events")).toEqual(["https://blackpass.com.br/event/700", "https://blackpass.com.br/event/692"]);
+  });
+
+  it("usa apenas rotas alternativas comprovadas para catálogos que responderem 404", () => {
+    expect(getPublicCatalogFallbackUrls("https://blacktag.com.br/")).toEqual(["https://blacktag.com.br/eventos"]);
+    expect(getPublicCatalogFallbackUrls("https://blackpass.com.br/")).toEqual([
+      "https://blackpass.com.br/events",
+      "https://api.blackpass.com.br/events/list",
+    ]);
+    expect(getPublicCatalogFallbackUrls("https://www.sympla.com.br/eventos/santos-sp")).toEqual([]);
   });
 
   it("normaliza variações de rotas Blacktag e slugs personalizados do Ingresse", () => {

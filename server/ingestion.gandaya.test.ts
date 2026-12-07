@@ -107,10 +107,10 @@ describe("Gandaya public adapter", () => {
       }
       const alias = url.split("/").at(-1);
       const detail = alias === "sorry-project-46c6"
-          ? { alias, title: "Sorry Project", date: { startDate: "2026-12-06T01:00:00.000Z" }, location: { name: "Centro Histórico de Santos", address: "Centro, Santos - SP" } }
+          ? { alias, title: "Sorry Project", date: { startDate: "2099-12-06T01:00:00.000Z" }, location: { name: "Centro Histórico de Santos", address: "Centro, Santos - SP" } }
         : alias === "baile-guaruja"
-          ? { alias, title: "Baile Guarujá", date: { startDate: "2026-12-06T01:00:00.000Z" }, location: { name: "Praiô", address: "Guarujá - SP" } }
-          : { alias, title: "Evento Rio", date: { startDate: "2026-12-07T01:00:00.000Z" }, location: { name: "Casa Rio", address: "Rio de Janeiro - RJ" } };
+          ? { alias, title: "Baile Guarujá", date: { startDate: "2099-12-06T01:00:00.000Z" }, location: { name: "Praiô", address: "Guarujá - SP" } }
+          : { alias, title: "Evento Rio", date: { startDate: "2099-12-07T01:00:00.000Z" }, location: { name: "Casa Rio", address: "Rio de Janeiro - RJ" } };
       return new Response(JSON.stringify(detail), { status: 200, headers: { "content-type": "application/json" } });
     });
     vi.stubGlobal("fetch", fetchMock);

@@ -1053,6 +1053,19 @@ function isBlackPassEventUrl(url: string) {
 function isBlackPassRootUrl(url: string) {
   try { const parsed = new URL(url); return parsed.hostname.endsWith("blackpass.com.br") && ["", "/", "/events"].includes(parsed.pathname.replace(/\/$/, "")); } catch { return false; }
 }
+
+export function getPublicCatalogFallbackUrls(url: string) {
+  try {
+    const parsed = new URL(url);
+    const path = parsed.pathname.replace(/\/$/, "");
+    if (parsed.hostname.includes("blacktag") && path === "") return [`${parsed.origin}/eventos`];
+    if (parsed.hostname.endsWith("blackpass.com.br") && (path === "" || path === "/events")) {
+      return [`${parsed.origin}/events`, "https://api.blackpass.com.br/events/list"];
+    }
+  } catch { /* URL inválida: o fetch principal preservará o erro */ }
+  return [];
+}
+
 export function isPublicCatalogUrl(url: string) {
   try {
     const parsed = new URL(url);
@@ -1936,7 +1949,7 @@ async function fetchPublicPage(url: string, options: { dryRun?: boolean; signal?
     };
     const response = isMrIngressosEventUrl(url)
       ? await fetchMrIngressosWithRetry(url, requestInit, (targetUrl: string | URL | Request, targetInit?: RequestInit) => fetchExternal(targetUrl instanceof Request ? targetUrl.url : String(targetUrl), targetInit ?? {}, MR_INGRESSOS_FETCH_TIMEOUT_MS, false, options.signal))
-      : await fetchExternal(url, requestInit, publicFetchTimeoutMs(url), false, options.signal);
+      : await fetchPublicCatalogWithFallback(url, requestInit, publicFetchTimeoutMs(url), options.signal);
     const html = await readExternalBody(response);
     const meta = readMetaTags(html);
     const $ = load(html, undefined, false);
@@ -1953,6 +1966,23 @@ async function fetchPublicPage(url: string, options: { dryRun?: boolean; signal?
     return { url, html, text: normalizedText, imageUrl: structured?.imageUrl ?? meta("og:image"), structured, adapter, adapterError };
   } catch (error) {
     throw Object.assign(error instanceof Error ? error : new Error(sanitizeFetchFailure(error).message), { fetchFailure: sanitizeFetchFailure(error) });
+  }
+}
+
+async function fetchPublicCatalogWithFallback(url: string, requestInit: RequestInit, timeoutMs: number, signal?: AbortSignal) {
+  try {
+    return await fetchExternal(url, requestInit, timeoutMs, false, signal);
+  } catch (error) {
+    // Só troca a rota após 404; 403/WAF e demais falhas continuam explícitos.
+    if (getHttpStatus(error) !== 404) throw error;
+    for (const fallbackUrl of getPublicCatalogFallbackUrls(url)) {
+      try {
+        return await fetchExternal(fallbackUrl, requestInit, timeoutMs, false, signal);
+      } catch (fallbackError) {
+        if (getHttpStatus(fallbackError) !== 404) throw fallbackError;
+      }
+    }
+    throw error;
   }
 }
 
