@@ -41,6 +41,24 @@ describe("agenda routine composition", () => {
     }));
   });
 
+  it("não soma rejeições pré-leitura ao filtered explícito do pipeline público", async () => {
+    mocks.runIngestionPipeline.mockResolvedValueOnce({
+      read: 37,
+      filtered: 35,
+      persisted: 1,
+      duplicates: 1,
+      filteredByReason: { outsideTargetVenue: 35 },
+    });
+    await runPublicAgendaStep({ track: true });
+    expect(mocks.finishIngestionRun).toHaveBeenCalledWith(123, expect.objectContaining({
+      status: "succeeded",
+      counts: { read: 37, filtered: 35, persisted: 1 },
+      details: expect.objectContaining({
+        reconciliation: expect.objectContaining({ consistent: true, issues: [] }),
+      }),
+    }));
+  });
+
   it("soma todos os motivos de rejeição no resumo da fonte", () => {
     expect(buildAutomationSourceSummariesForTest([{
       sourceKey: "public",

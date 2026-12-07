@@ -142,9 +142,15 @@ async function trackedStep<T>(routine: string, sourceKey: string, work: () => Pr
     const imported = Number(raw.imported ?? 0);
     const read = Number(raw.read ?? raw.receivedPosts ?? raw.discovered ?? 0);
     const rejectionReasons = collectRejectionReasons(raw);
-    const filtered = Object.keys(rejectionReasons).length > 0
-      ? Object.values(rejectionReasons).reduce((sum, count) => sum + count, 0)
-      : Number(raw.filtered ?? Math.max(0, read - Number(raw.approvedPosts ?? raw.matchedSources ?? 0)));
+    const explicitFiltered = Number(raw.filtered);
+    const hasExplicitFiltered = raw.filtered !== undefined
+      && raw.filtered !== null
+      && Number.isFinite(explicitFiltered);
+    const filtered = hasExplicitFiltered
+      ? Math.max(0, Math.floor(explicitFiltered))
+      : Object.keys(rejectionReasons).length > 0
+        ? Object.values(rejectionReasons).reduce((sum, count) => sum + count, 0)
+        : Math.max(0, read - Number(raw.approvedPosts ?? raw.matchedSources ?? 0));
     const sourceErrorCount = Array.isArray(raw.sourceReports) ? raw.sourceReports.reduce((sum, source) => {
       if (!source || typeof source !== "object") return sum;
       const report = source as { read?: unknown; errors?: unknown[] };
