@@ -1236,22 +1236,30 @@ function normalizeCounts(input: {
   const persisted = Number(
     input.counts?.persisted ?? nested.imported ?? input.importedCount ?? 0
   );
+  const incomingReconciliation = nested.reconciliation && typeof nested.reconciliation === "object" && !Array.isArray(nested.reconciliation)
+    ? nested.reconciliation as Record<string, unknown>
+    : undefined;
+  const incomingCounts = incomingReconciliation?.counts && typeof incomingReconciliation.counts === "object" && !Array.isArray(incomingReconciliation.counts)
+    ? incomingReconciliation.counts as Record<string, unknown>
+    : {};
+  const canonicalRead = Number(incomingReconciliation?.read ?? read);
+  const canonicalPersisted = Number(incomingReconciliation?.persisted ?? persisted);
   const filtered = Number(
-    input.counts?.filtered ?? Math.max(0, read - approved)
+    incomingCounts.filtered ?? incomingReconciliation?.filtered ?? input.counts?.filtered ?? Math.max(0, canonicalRead - approved)
   );
   const rejection = rejectionMetrics(input.details);
   const normalized = reconcileIngestionResult({
-    read,
+    read: canonicalRead,
     filtered,
-    persisted,
-    duplicates: Number(input.counts?.duplicates ?? 0),
+    persisted: canonicalPersisted,
+    duplicates: Number(incomingReconciliation?.duplicates ?? input.counts?.duplicates ?? 0),
     skippedByReason: findRecord(input.details, "rejectionReasons"),
   });
   return {
     ...input.counts,
-    read,
+    read: normalized.counts.read,
     filtered: normalized.counts.filtered,
-    persisted,
+    persisted: normalized.counts.persisted,
     approved,
     structured,
     rejectedEvents: Number(
@@ -1422,22 +1430,39 @@ export async function finishIngestionRun(
       )
     );
     const counts = normalizeCounts(input);
-    const serializedCounts = serializeIngestionCounts(counts);
     const rawDetails = input.details !== undefined
       ? (typeof input.details === "string" ? JSON.parse(input.details) : input.details as Record<string, unknown>)
       : undefined;
     const incomingReconciliation = rawDetails && typeof rawDetails === "object" && !Array.isArray(rawDetails) && rawDetails.reconciliation && typeof rawDetails.reconciliation === "object"
       ? rawDetails.reconciliation as Record<string, unknown>
       : undefined;
-    const normalizedReconciliation = incomingReconciliation ?? reconcileIngestionResult({
-      read: counts.read,
-      filtered: counts.filtered,
-      persisted: counts.persisted,
-      duplicates: counts.duplicates,
-      skippedByReason: rawDetails && typeof rawDetails === "object" && !Array.isArray(rawDetails) && rawDetails.rejectionReasons && typeof rawDetails.rejectionReasons === "object"
-        ? rawDetails.rejectionReasons as Record<string, number>
-        : undefined,
+    const incomingCounts = incomingReconciliation?.counts && typeof incomingReconciliation.counts === "object"
+      ? incomingReconciliation.counts as Record<string, unknown>
+      : {};
+    const normalizedReconciliation = reconcileIngestionResult({
+      read: Number(incomingReconciliation?.read ?? counts.read),
+      filtered: Number(incomingCounts.filtered ?? incomingReconciliation?.filtered ?? counts.filtered),
+      persisted: Number(incomingReconciliation?.persisted ?? incomingCounts.persisted ?? counts.persisted),
+      duplicates: Number(incomingReconciliation?.duplicates ?? counts.duplicates),
+      missingCoordinates: Number(incomingReconciliation?.missingCoordinates ?? 0),
+      outOfBoundsCoordinates: Number(incomingReconciliation?.outOfBoundsCoordinates ?? 0),
+      skippedByReason: incomingReconciliation?.skippedByReason && typeof incomingReconciliation.skippedByReason === "object"
+        ? incomingReconciliation.skippedByReason as Record<string, number>
+        : rawDetails && typeof rawDetails === "object" && !Array.isArray(rawDetails) && rawDetails.rejectionReasons && typeof rawDetails.rejectionReasons === "object"
+          ? rawDetails.rejectionReasons as Record<string, number>
+          : undefined,
+      degraded: input.status === "partial" || input.status === "failed",
+      retries: Number(incomingReconciliation?.retries ?? 0),
+      fallbackList: Number(incomingReconciliation?.fallbackList ?? 0),
     });
+    const canonicalCounts: IngestionCounts = {
+      ...counts,
+      read: normalizedReconciliation.counts.read,
+      filtered: normalizedReconciliation.counts.filtered,
+      persisted: normalizedReconciliation.counts.persisted,
+      duplicates: normalizedReconciliation.duplicates,
+    };
+    const serializedCounts = serializeIngestionCounts(canonicalCounts);
     const effectiveStatus = input.status === "succeeded" && normalizedReconciliation.consistent === false
       ? "partial"
       : input.status;
