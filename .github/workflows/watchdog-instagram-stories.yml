@@ -1,0 +1,49 @@
+name: WeekendVibes Instagram Stories watchdog
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekendvibes-instagram-stories-watchdog
+  cancel-in-progress: true
+
+env:
+  PRODUCTION_URL: ${{ secrets.PRODUCTION_URL || 'https://weekendvibes-dh6w.vercel.app' }}
+
+jobs:
+  watchdog:
+    name: Reconcile Instagram Stories runs
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Call production watchdog
+        shell: bash
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          set -euo pipefail
+          test -n "$CRON_SECRET"
+          response_file="$(mktemp)"
+          trap 'rm -f "$response_file"' EXIT
+          status="$(curl \
+            --fail-with-body \
+            --silent \
+            --show-error \
+            --location \
+            --max-time 120 \
+            --output "$response_file" \
+            --write-out '%{http_code}' \
+            -H 'Accept: application/json' \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "$PRODUCTION_URL/api/scheduled/watchdog/instagram-stories")"
+          cat "$response_file"
+          printf '\nHTTP status: %s\n' "$status"
+          case "$status" in
+            2*) ;;
+            *) exit 1 ;;
+          esac
