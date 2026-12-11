@@ -1315,6 +1315,15 @@ export async function findIngestionRunById(runId: number) {
   return run;
 }
 
+export async function listOpenIngestionRunsByRoutine(routine: string, limit = 10) {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(ingestionRuns)
+    .where(and(eq(ingestionRuns.routine, routine), isNull(ingestionRuns.finishedAt)))
+    .orderBy(asc(ingestionRuns.startedAt))
+    .limit(Math.min(25, Math.max(1, Math.trunc(limit))));
+}
+
 export const INSTAGRAM_STALE_RUN_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 
 export function isInstagramRunStale(startedAt: Date | string, now = new Date(), maxAgeMs = INSTAGRAM_STALE_RUN_MAX_AGE_MS) {
@@ -1408,6 +1417,7 @@ export async function finishIngestionRun(
     durationMs?: number;
     httpStatus?: number;
     counts?: Partial<IngestionCounts>;
+    onlyIfOpen?: boolean;
   }
 ) {
   if (!id) return;
@@ -1476,7 +1486,7 @@ export async function finishIngestionRun(
       input.details !== undefined
         ? serializeRoutineDetails(mergedDetails, input.routine ?? "generic").slice(0, 20000)
         : null;
-    await db
+    const updateResult = await db
       .update(ingestionRuns)
       .set({
         status: effectiveStatus,
@@ -1488,7 +1498,13 @@ export async function finishIngestionRun(
         details: serializedDetails,
         finishedAt,
       })
-      .where(eq(ingestionRuns.id, id));
+      .where(input.onlyIfOpen
+        ? and(eq(ingestionRuns.id, id), isNull(ingestionRuns.finishedAt))
+        : eq(ingestionRuns.id, id));
+    if (input.onlyIfOpen) {
+      const affected = Number((updateResult as { rowCount?: number; affectedRows?: number } | undefined)?.rowCount ?? (updateResult as { affectedRows?: number } | undefined)?.affectedRows ?? 1);
+      if (affected <= 0) return false;
+    }
     const sourceSummaries = buildIngestionSourceReportSummaries(input.details);
     await Promise.all(sourceSummaries.map(async summary => {
       try {
@@ -1598,8 +1614,10 @@ export async function finishIngestionRun(
           "A API oficial da Meta respondeu HTTP 200, mas não retornou mídias para os perfis monitorados. Verifique permissões do Business Discovery, vínculo Página–Instagram e validade do token.",
       });
     }
+    return true;
   } catch (error) {
     console.warn("[Ingestion reports] Could not finish run record:", error);
+    return false;
   }
 }
 

@@ -6,13 +6,17 @@ import { getDueEventReminderWindow, REMINDER_MAX_LEAD_HOURS, REMINDER_MIN_LEAD_H
 type VercelCron = { path: string; schedule: string };
 
 describe("Vercel Hobby cron schedule", () => {
-  it("mantém cada rota em uma execução diária ou semanal", () => {
+  it("mantém rotas editoriais em execução diária/semanal e permite watchdog operacional frequente", () => {
     const config = JSON.parse(readFileSync(resolve(process.cwd(), "vercel.json"), "utf8")) as { crons: VercelCron[] };
 
     expect(config.crons.length).toBeGreaterThan(0);
     for (const cron of config.crons) {
       const fields = cron.schedule.trim().split(/\s+/);
       expect(fields, `${cron.path} deve ter uma expressão cron válida`).toHaveLength(5);
+      if (cron.path === "/api/scheduled/watchdog/instagram-stories") {
+        expect(cron.schedule).toBe("*/10 * * * *");
+        continue;
+      }
       expect(fields[0], `${cron.path} não pode executar a cada minuto`).not.toBe("*");
       expect(fields[1], `${cron.path} não pode executar a cada hora`).not.toBe("*");
       expect(fields[2], `${cron.path} deve ser diário ou semanal`).toBe("*");

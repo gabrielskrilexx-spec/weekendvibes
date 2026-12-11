@@ -9,7 +9,7 @@ import { createContext } from "./context";
 import { ingestEventsHandler, ingestFullAgendaHandler } from "../scheduled";
 import { ingestAgentDocumentsHandler } from "../scheduled-agent";
 import { ingestInstagramHandler } from "../scheduled-instagram";
-import { asyncIngestInstagramHandler, apifyInstagramWebhookHandler, reprocessApifyStoriesDatasetHandler } from "../apify-async";
+import { apifyStoriesWatchdogHandler, asyncIngestInstagramHandler, apifyInstagramWebhookHandler, reprocessApifyStoriesDatasetHandler } from "../apify-async";
 import { heartbeatMonitorHandler } from "../scheduled-heartbeat-monitor";
 import { exportJobsRecoveryHandler } from "../scheduled-export-recovery";
 import { ticketingMonitorHandler } from "../scheduled-ticketing-monitor";
@@ -111,6 +111,8 @@ export async function createApp(server?: ReturnType<typeof createServer>) {
   app.post("/api/scheduled/ingest-instagram", noStoreScheduledResponse, requireInternalCron, asyncIngestInstagramHandler);
   app.get("/api/scheduled/ingest-instagram", noStoreScheduledResponse, requireVercelCron, ingestInstagramHandler);
   app.post("/api/v2/ingestion/instagram/async", noStoreScheduledResponse, requireInternalCron, asyncIngestInstagramHandler);
+  app.get("/api/scheduled/watchdog/instagram-stories", noStoreScheduledResponse, requireVercelCron, apifyStoriesWatchdogHandler);
+  app.post("/api/scheduled/watchdog/instagram-stories", noStoreScheduledResponse, requireInternalCron, apifyStoriesWatchdogHandler);
   app.post("/api/scheduled/ingest-instagram-sync", noStoreScheduledResponse, requireInternalCron, ingestInstagramHandler);
   app.post("/api/webhooks/apify/instagram", noStoreScheduledResponse, apifyInstagramWebhookHandler);
   app.post("/api/v2/ingestion/instagram/reprocess-dataset", noStoreScheduledResponse, reprocessApifyStoriesDatasetHandler);

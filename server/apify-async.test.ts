@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   setIngestionRunDetails: vi.fn().mockResolvedValue(true),
   finishIngestionRun: vi.fn().mockResolvedValue(undefined),
   findIngestionRunByApifyActor: vi.fn(),
+  listOpenIngestionRunsByRoutine: vi.fn().mockResolvedValue([]),
   claimApifyDailyRequest: vi.fn().mockResolvedValue({ allowed: true, dateKey: "2026-09-18", requestCount: 1, dailyLimit: 100, persistence: true }),
   getApifyBudgetBlockAlert: vi.fn((budget: { blockedReason?: string }) => budget.blockedReason === "kill_switch"
     ? { alertType: "apify_kill_switch_active", severity: "CRITICAL" as const, message: "Extração Apify bloqueada pelo kill switch operacional." }
@@ -23,6 +24,7 @@ vi.mock("./ingestion-reports", () => ({
   setIngestionRunDetails: mocks.setIngestionRunDetails,
   finishIngestionRun: mocks.finishIngestionRun,
   findIngestionRunByApifyActor: mocks.findIngestionRunByApifyActor,
+  listOpenIngestionRunsByRoutine: mocks.listOpenIngestionRunsByRoutine,
 }));
 
 vi.mock("./db", () => ({
@@ -31,7 +33,7 @@ vi.mock("./db", () => ({
   recordOperationalAlert: mocks.recordOperationalAlert,
 }));
 
-import { apifyInstagramWebhookHandler, asyncIngestInstagramHandler, fetchApifyRunStatus, getConfiguredApifyStoriesActorId, normalizeApifyActorId, readApifyErrorDetail, reconcileApifyStoriesInBatches, reconcileApifyStoriesRun, reprocessApifyStoriesDatasetHandler, sanitizeApifyDiagnostic, sanitizeApifyWebhookBaseUrl, startAsyncApifyStoriesRun } from "./apify-async";
+import { apifyInstagramWebhookHandler, asyncIngestInstagramHandler, fetchApifyRunStatus, getConfiguredApifyStoriesActorId, normalizeApifyActorId, readApifyErrorDetail, reconcileApifyStoriesInBatches, reconcileApifyStoriesRun, reconcileOpenApifyStoriesRuns, reprocessApifyStoriesDatasetHandler, sanitizeApifyDiagnostic, sanitizeApifyWebhookBaseUrl, startAsyncApifyStoriesRun } from "./apify-async";
 
 describe("Apify async Stories", () => {
   beforeEach(() => {
@@ -40,6 +42,7 @@ describe("Apify async Stories", () => {
     mocks.linkIngestionRunToApifyActor.mockResolvedValue(true);
     mocks.setIngestionRunDetails.mockResolvedValue(true);
     mocks.claimApifyDailyRequest.mockResolvedValue({ allowed: true, dateKey: "2026-09-18", requestCount: 1, dailyLimit: 100, persistence: true });
+    mocks.listOpenIngestionRunsByRoutine.mockResolvedValue([]);
     process.env.APIFY_API_TOKEN = "test-token";
     process.env.SCHEDULED_TASK_ENDPOINT_BASE = "https://weekendvib-jscaalye.manus.space";
     process.env.INTERNAL_CRON_SECRET = "cron-secret";
@@ -336,6 +339,23 @@ describe("Apify async Stories", () => {
     );
     expect(result).toMatchObject({ runId: 92, status: "failed", providerStatus: "ABORTED" });
     expect(mocks.finishIngestionRun).toHaveBeenCalledWith(92, expect.objectContaining({ httpStatus: 502, details: expect.objectContaining({ status: "ABORTED", error: "ACTOR_ABORTED" }) }));
+    fetchMock.mockRestore();
+  });
+
+  it("consulta runs abertos e encerra um Actor ainda QUEUED após o TTL com metadados preservados", async () => {
+    mocks.listOpenIngestionRunsByRoutine.mockResolvedValueOnce([{
+      id: 191,
+      routine: "instagram-stories-async",
+      status: "running",
+      sourceKey: "instagram:apify:actor-watchdog",
+      startedAt: new Date("2026-12-08T06:00:00.000Z"),
+      finishedAt: null,
+      details: JSON.stringify({ provider: "apify", actorRunId: "actor-watchdog", datasetId: "dataset-watchdog" }),
+    }]);
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(JSON.stringify({ data: { status: "RUNNING", defaultDatasetId: "dataset-watchdog" } }), { status: 200 }));
+    const result = await reconcileOpenApifyStoriesRuns({ now: new Date("2026-12-08T08:01:00.000Z"), token: "test-token" });
+    expect(result).toMatchObject({ inspected: 1, failed: 1, runIds: [191] });
+    expect(mocks.finishIngestionRun).toHaveBeenCalledWith(191, expect.objectContaining({ onlyIfOpen: true, httpStatus: 504, details: expect.objectContaining({ actorRunId: "actor-watchdog", datasetId: "dataset-watchdog", providerStatus: "RUNNING", error: "ACTOR_TIMEOUT" }) }));
     fetchMock.mockRestore();
   });
 });

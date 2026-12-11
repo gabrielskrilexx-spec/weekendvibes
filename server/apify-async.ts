@@ -13,6 +13,7 @@ import {
   findIngestionRunById,
   finishIngestionRun,
   linkIngestionRunToApifyActor,
+  listOpenIngestionRunsByRoutine,
   setIngestionRunDetails,
   startIngestionRun,
 } from "./ingestion-reports";
@@ -38,6 +39,7 @@ const RUN_STATUS_TIMEOUT_MS = 15_000;
 const RECONCILIATION_BATCH_SIZE = 2;
 const RECONCILIATION_MAX_BATCHES = 6;
 const RECONCILIATION_GLOBAL_TIMEOUT_MS = 45_000;
+export const APIFY_STORIES_WATCHDOG_TTL_MS = 2 * 60 * 60 * 1000;
 
 type ApifyDispatchFailure = Error & {
   apifyStatus?: number;
@@ -253,6 +255,7 @@ export async function reconcileApifyStoriesRun(
         kind: actorTimedOut ? "actor_timeout" : snapshot.status === "ABORTED" ? "actor_aborted" : "actor_failed",
         reconciledAt: new Date().toISOString(),
       },
+      onlyIfOpen: true,
     });
     return { runId: run.id, status: "failed" as const, actorRunId, providerStatus: snapshot.status };
   }
@@ -286,6 +289,67 @@ export async function reconcileApifyStoriesInBatches(
   }
 
   return { ...result, status: "partial" as const, batches, elapsedMs: Date.now() - startedAt, continuation: Date.now() - startedAt >= globalTimeoutMs ? "global_timeout" as const : "batch_limit" as const };
+}
+
+export async function reconcileOpenApifyStoriesRuns(options: { now?: Date; limit?: number; token?: string; maxAgeMs?: number } = {}) {
+  const now = options.now ?? new Date();
+  const token = options.token ?? process.env.APIFY_API_TOKEN?.trim() ?? "";
+  const runs = await listOpenIngestionRunsByRoutine("instagram-stories-async", options.limit ?? 2);
+  const summary = { inspected: 0, pending: 0, reconciled: 0, failed: 0, runIds: [] as number[], errors: [] as string[] };
+  for (const run of runs) {
+    summary.inspected += 1;
+    const details = readRunDetails(run.details);
+    const actorRunId = typeof details.actorRunId === "string" ? details.actorRunId : (run.sourceKey ?? "").replace(/^instagram:apify:/, "");
+    if (!token || !actorRunId) {
+      summary.errors.push(`${run.id}:missing_apify_reference`);
+      continue;
+    }
+    try {
+      const result = await reconcileApifyStoriesRun(run, { token });
+      if (result.status === "pending") {
+        const ageMs = Math.max(0, now.getTime() - new Date(run.startedAt).getTime());
+        if (ageMs >= (options.maxAgeMs ?? APIFY_STORIES_WATCHDOG_TTL_MS)) {
+          await finishIngestionRun(run.id, {
+            status: "failed",
+            failedCount: 1,
+            httpStatus: 504,
+            onlyIfOpen: true,
+            details: {
+              ...details,
+              provider: "apify",
+              actorRunId,
+              error: "ACTOR_TIMEOUT",
+              kind: "watchdog_timeout",
+              providerStatus: result.providerStatus,
+              reconciledAt: now.toISOString(),
+              reconciliation: { reason: "watchdog_timeout", timeoutExceeded: true, routine: run.routine },
+            },
+          });
+          summary.failed += 1;
+          summary.runIds.push(run.id);
+        } else {
+          summary.pending += 1;
+        }
+      } else {
+        summary.reconciled += 1;
+        summary.runIds.push(run.id);
+        if (result.status === "failed") summary.failed += 1;
+      }
+    } catch (error) {
+      summary.errors.push(`${run.id}:${error instanceof Error ? error.name : "reconciliation_error"}`);
+    }
+  }
+  return summary;
+}
+
+export async function apifyStoriesWatchdogHandler(_req: Request, res: Response) {
+  try {
+    const result = await reconcileOpenApifyStoriesRuns({ limit: 2 });
+    return res.status(200).json({ ok: true, ...result });
+  } catch (error) {
+    console.error("[Apify watchdog] reconciliation failed", redactError(error));
+    return res.status(500).json({ ok: false, error: "APIFY_WATCHDOG_FAILED" });
+  }
 }
 
 export async function startAsyncApifyStoriesRun(options: { trigger?: "manual" | "automatic"; targets?: ReadonlyArray<{ username: string }> } = {}) {
