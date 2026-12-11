@@ -1,5 +1,7 @@
 import { load, type Cheerio } from "cheerio";
-import { listIndexableVenueCatalogForTest, listEvents } from "./db";
+import { eq } from "drizzle-orm";
+import { monitoredBrands as monitoredBrandsTable } from "../drizzle/schema";
+import { getDb, listIndexableVenueCatalogForTest, listEvents } from "./db";
 
 export const UNIFIED_DISCOVERY_TIMEOUT_MS = 20_000;
 export const UNIFIED_DISCOVERY_CONCURRENCY = 3;
@@ -7,8 +9,9 @@ export const UNIFIED_DISCOVERY_MAX_LINKS_PER_SOURCE = 24;
 
 export const UNIFIED_DISCOVERY_SOURCES = [
   { sourceKey: "public:ihoje", name: "iHoje", city: "Santos", url: "https://ihoje.com/santos/eventos/", eventPattern: /\/events\//i },
+  { sourceKey: "public:ihoje", name: "iHoje", city: "Guarujá", url: "https://ihoje.com/eventos?city=Guaruj%C3%A1&q=guaruj%C3%A1", eventPattern: /\/events\//i },
   { sourceKey: "public:ondecompraringresso", name: "Onde Comprar Ingresso", city: "Guarujá", url: "https://ondecompraringresso.com.br/eventos/sp/guaruja/", eventPattern: /\/evento\//i },
-  { sourceKey: "public:ticketiz", name: "Ticketiz", city: "Guarujá", url: "https://ticketiz-web-995243649364.southamerica-east1.run.app/eventos/cidade/guaruja-sp", eventPattern: /\/(?!eventos\/|locais\/|noticias\/)[a-z0-9][^/?#]+$/i },
+  { sourceKey: "public:ondecompraringresso", name: "Onde Comprar Ingresso", city: "Santos", url: "https://ondecompraringresso.com.br/eventos/sp/santos/", eventPattern: /\/evento\//i },
 ] as const;
 
 const MONTHS: Record<string, number> = {
@@ -45,8 +48,11 @@ export type UnifiedDiscoveryCandidate = {
   evidenceLayer: string[];
   status?: "eligible" | "duplicate" | "outsideTargetVenue" | "invalidStructuredEvent";
   matchedEventId?: number;
+  matchedBrand?: string;
   rejectionReason?: string;
 };
+
+export type UnifiedDiscoveryTelemetryStatus = "read_ok" | "403_blocked" | "404_obsolete" | "timeout" | "healthy_empty";
 
 export type UnifiedDiscoveryCounters = {
   read: number;
@@ -54,6 +60,8 @@ export type UnifiedDiscoveryCounters = {
   duplicate: number;
   outsideTargetVenue: number;
   invalidStructuredEvent: number;
+  discardedByDateOrTime: number;
+  discardedByGenre: number;
   ticketUrlFound: number;
 };
 
@@ -62,6 +70,7 @@ export type UnifiedDiscoverySourceReport = {
   sourceName: string;
   listUrl: string;
   httpStatus: number | null;
+  telemetryStatus: UnifiedDiscoveryTelemetryStatus;
   counters: UnifiedDiscoveryCounters;
   candidates: UnifiedDiscoveryCandidate[];
   errors: string[];
@@ -85,6 +94,8 @@ type ExistingEvent = {
   locationName: string | null;
   sourceUrl: string | null;
 };
+
+type MonitoredBrandForDryRun = { name: string; cities: string[]; matchTerms: string[]; isActive?: number };
 
 function cleanText(value: string | null | undefined) {
   return String(value ?? "").replace(/\s+/g, " ").trim();
@@ -172,12 +183,6 @@ function sourceEventLinks($: ReturnType<typeof load>, source: SourceConfig) {
     const anchor = $(element);
     const href = canonicalizeDiscoveryUrl(String(anchor.attr("href")), source.url);
     if (!source.eventPattern.test(href) || href === source.url || seen.has(href)) return;
-    if (source.sourceKey === "public:ticketiz") {
-      try {
-        const pathname = new URL(href).pathname;
-        if (pathname.startsWith("/noticias/") || pathname.startsWith("/locais/") || anchor.find("h3,h2").length === 0) return;
-      } catch { return; }
-    }
     seen.add(href);
     links.push({ href, anchor });
   });
@@ -241,13 +246,21 @@ export function matchUnifiedCandidateToExistingEvent(candidate: UnifiedDiscovery
   }) ?? null;
 }
 
-function classifyCandidate(candidate: UnifiedDiscoveryCandidate) {
-  if (!candidate.title || !candidate.eventDate || !candidate.city || candidate.genreEvidence.length === 0) {
+function trackedBrandFromText(text: string, city: string, brands: readonly MonitoredBrandForDryRun[]) {
+  const normalized = normalizeSearch(text);
+  return brands.find(brand => brand.isActive !== 0 && brand.cities.some(item => normalizeSearch(item) === normalizeSearch(city)) && brand.matchTerms.some(term => normalized.includes(normalizeSearch(term)))) ?? null;
+}
+
+function classifyCandidate(candidate: UnifiedDiscoveryCandidate, now: Date, brands: readonly MonitoredBrandForDryRun[]) {
+  const matchedBrand = trackedBrandFromText(`${candidate.title} ${candidate.sourceUrl}`, candidate.city ?? "", brands);
+  if (matchedBrand) candidate.matchedBrand = matchedBrand.name;
+  const startsAt = candidate.eventDate && candidate.startTime ? new Date(`${candidate.eventDate}T${candidate.startTime}:00-03:00`) : null;
+  if (!candidate.title || !candidate.eventDate || !candidate.startTime || !candidate.city || candidate.genreEvidence.length === 0 || !startsAt || !Number.isFinite(startsAt.getTime()) || startsAt.getTime() <= now.getTime()) {
     candidate.status = "invalidStructuredEvent";
-    candidate.rejectionReason = "missing_date_city_or_explicit_allowed_genre";
+    candidate.rejectionReason = startsAt && startsAt.getTime() <= now.getTime() ? "past_event" : "missing_future_date_time_city_or_explicit_allowed_genre";
     return candidate;
   }
-  if (!candidate.venue) {
+  if (!candidate.venue && !matchedBrand) {
     candidate.status = "outsideTargetVenue";
     candidate.rejectionReason = "venue_not_in_official_allowlist";
     return candidate;
@@ -314,29 +327,41 @@ async function mapWithConcurrency<T, R>(items: readonly T[], concurrency: number
   return results;
 }
 
-export async function runUnifiedDiscoveryDryRun(options: { signal?: AbortSignal; now?: Date; fetcher?: (url: string, signal?: AbortSignal) => Promise<{ status: number; url: string; html: string }>; existingEvents?: ExistingEvent[] } = {}): Promise<UnifiedDiscoveryReport> {
+export async function runUnifiedDiscoveryDryRun(options: { signal?: AbortSignal; now?: Date; fetcher?: (url: string, signal?: AbortSignal) => Promise<{ status: number; url: string; html: string }>; existingEvents?: ExistingEvent[]; monitoredBrands?: MonitoredBrandForDryRun[] } = {}): Promise<UnifiedDiscoveryReport> {
   const now = options.now ?? new Date();
   const fetcher = options.fetcher ?? fetchText;
   const existingEvents = options.existingEvents ?? await listEvents({ failIfUnavailable: true, size: 100 });
+  const monitoredBrands = options.monitoredBrands ?? await (async () => {
+    const db = await getDb();
+    if (!db) return [];
+    return db.select({ name: monitoredBrandsTable.name, cities: monitoredBrandsTable.cities, matchTerms: monitoredBrandsTable.matchTerms, isActive: monitoredBrandsTable.isActive }).from(monitoredBrandsTable).where(eq(monitoredBrandsTable.isActive, 1));
+  })();
   const reports = await mapWithConcurrency(UNIFIED_DISCOVERY_SOURCES, 3, async source => {
     const started = Date.now();
-    const counters: UnifiedDiscoveryCounters = { read: 0, eligible: 0, duplicate: 0, outsideTargetVenue: 0, invalidStructuredEvent: 0, ticketUrlFound: 0 };
+    const counters: UnifiedDiscoveryCounters = { read: 0, eligible: 0, duplicate: 0, outsideTargetVenue: 0, invalidStructuredEvent: 0, discardedByDateOrTime: 0, discardedByGenre: 0, ticketUrlFound: 0 };
     try {
       const response = await fetcher(source.url, options.signal);
-      if (response.status >= 400) return { sourceKey: source.sourceKey, sourceName: source.name, listUrl: source.url, httpStatus: response.status, counters, candidates: [], errors: [`upstream_http_${response.status}`], durationMs: Date.now() - started };
-      const parsed = parseUnifiedDiscoveryPage(response.html, source, now).map(classifyCandidate);
+      if (response.status >= 400) {
+        const telemetryStatus: UnifiedDiscoveryTelemetryStatus = response.status === 403 ? "403_blocked" : response.status === 404 ? "404_obsolete" : "read_ok";
+        return { sourceKey: source.sourceKey, sourceName: source.name, listUrl: source.url, httpStatus: response.status, telemetryStatus, counters, candidates: [], errors: [`upstream_http_${response.status}`], durationMs: Date.now() - started };
+      }
+      const parsed = parseUnifiedDiscoveryPage(response.html, source, now).map(candidate => classifyCandidate(candidate, now, monitoredBrands));
       counters.read = parsed.length;
       const enrichmentCandidates = parsed.filter(candidate => candidate.status === "eligible" || (candidate.venue && candidate.genreEvidence.length > 0));
       const enriched = await mapWithConcurrency(enrichmentCandidates, UNIFIED_DISCOVERY_CONCURRENCY, candidate => enrichCandidate(candidate, fetcher, options.signal));
       const enrichedByUrl = new Map(enriched.map(candidate => [candidate.sourceUrl, candidate]));
       const finalCandidates = parsed.map(candidate => {
         const enrichedCandidate = enrichedByUrl.get(candidate.sourceUrl);
-        return enrichedCandidate ? classifyCandidate(enrichedCandidate) : candidate;
+        return enrichedCandidate ? classifyCandidate(enrichedCandidate, now, monitoredBrands) : candidate;
       });
       for (const candidate of finalCandidates) {
         if (candidate.ticketUrl) counters.ticketUrlFound += 1;
         if (candidate.status === "outsideTargetVenue") counters.outsideTargetVenue += 1;
-        if (candidate.status === "invalidStructuredEvent") counters.invalidStructuredEvent += 1;
+        if (candidate.status === "invalidStructuredEvent") {
+          counters.invalidStructuredEvent += 1;
+          if (candidate.rejectionReason === "past_event" || !candidate.eventDate || !candidate.startTime) counters.discardedByDateOrTime += 1;
+          if (candidate.genreEvidence.length === 0) counters.discardedByGenre += 1;
+        }
       }
       for (const candidate of finalCandidates.filter(item => item.status === "eligible")) {
         const duplicate = matchUnifiedCandidateToExistingEvent(candidate, existingEvents);
@@ -346,10 +371,12 @@ export async function runUnifiedDiscoveryDryRun(options: { signal?: AbortSignal;
           counters.duplicate += 1;
         } else counters.eligible += 1;
       }
-      return { sourceKey: source.sourceKey, sourceName: source.name, listUrl: source.url, httpStatus: response.status, counters, candidates: finalCandidates, errors: [], durationMs: Date.now() - started };
+      const telemetryStatus: UnifiedDiscoveryTelemetryStatus = finalCandidates.some(candidate => candidate.status === "eligible" || candidate.status === "duplicate") ? "read_ok" : "healthy_empty";
+      return { sourceKey: source.sourceKey, sourceName: source.name, listUrl: source.url, httpStatus: response.status, telemetryStatus, counters, candidates: finalCandidates, errors: [], durationMs: Date.now() - started };
     } catch (error) {
       const message = error instanceof Error && error.name === "AbortError" ? "timeout" : "fetch_failed";
-      return { sourceKey: source.sourceKey, sourceName: source.name, listUrl: source.url, httpStatus: null, counters, candidates: [], errors: [message], durationMs: Date.now() - started };
+      const telemetryStatus: UnifiedDiscoveryTelemetryStatus = message === "timeout" ? "timeout" : "healthy_empty";
+      return { sourceKey: source.sourceKey, sourceName: source.name, listUrl: source.url, httpStatus: null, telemetryStatus, counters, candidates: [], errors: [message], durationMs: Date.now() - started };
     }
   });
   return { dryRun: true, generatedAt: new Date().toISOString(), sources: reports, candidates: reports.flatMap(report => report.candidates), dbEventsScanned: existingEvents.length, writes: 0 };

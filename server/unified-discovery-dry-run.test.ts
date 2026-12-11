@@ -6,7 +6,7 @@ import {
   runUnifiedDiscoveryDryRun,
 } from "./unified-discovery-dry-run";
 
-const source = UNIFIED_DISCOVERY_SOURCES[1];
+const source = UNIFIED_DISCOVERY_SOURCES[2];
 
 const fixture = `
 <html>
@@ -56,8 +56,9 @@ describe("unified discovery dry-run", () => {
       fetcher: vi.fn().mockResolvedValue({ status: 200, url: source.url, html: fixture }),
       now: new Date("2026-12-01T12:00:00Z"),
     });
-    const report = reports.sources.find(item => item.sourceKey === source.sourceKey)!;
+    const report = reports.sources.find(item => item.listUrl === source.url)!;
     expect(report.counters).toMatchObject({ read: 2, eligible: 1, outsideTargetVenue: 1, duplicate: 0, ticketUrlFound: 1 });
+    expect(report.telemetryStatus).toBe("read_ok");
     expect(report.candidates.find(item => item.title === "Festa sem venue oficial")).toMatchObject({ status: "outsideTargetVenue" });
     expect(reports.writes).toBe(0);
   });
@@ -73,5 +74,30 @@ describe("unified discovery dry-run", () => {
       sourceUrl: "https://www.ingresse.com/laroc-guaruja-apresenta-mochakk-2027/",
     }]);
     expect(match?.id).toBe(84);
+  });
+
+  it("registra bloqueio Cloudflare como 403_blocked sem mascarar como agenda vazia", async () => {
+    const reports = await runUnifiedDiscoveryDryRun({
+      existingEvents: [],
+      fetcher: vi.fn().mockResolvedValue({ status: 403, url: UNIFIED_DISCOVERY_SOURCES[0].url, html: "blocked" }),
+    });
+    expect(reports.sources).toHaveLength(4);
+    expect(reports.sources.every(report => report.telemetryStatus === "403_blocked")).toBe(true);
+    expect(reports.sources.every(report => report.errors[0] === "upstream_http_403")).toBe(true);
+    expect(reports.writes).toBe(0);
+  });
+
+  it("descarta data sem horário e evento já passado antes da deduplicação", async () => {
+    const noTimeFixture = fixture.replace(" · 16h · Eletrônica", " · Eletrônica");
+    const reports = await runUnifiedDiscoveryDryRun({
+      existingEvents: [],
+      fetcher: vi.fn().mockResolvedValue({ status: 200, url: source.url, html: noTimeFixture }),
+      now: new Date("2027-01-03T12:00:00-03:00"),
+    });
+    const report = reports.sources.find(item => item.listUrl === source.url)!;
+    expect(report.counters.eligible).toBe(0);
+    expect(report.counters.invalidStructuredEvent).toBeGreaterThan(0);
+    expect(report.candidates.some(item => item.status === "invalidStructuredEvent")).toBe(true);
+    expect(report.candidates.some(item => item.status === "eligible")).toBe(false);
   });
 });
