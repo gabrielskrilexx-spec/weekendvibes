@@ -1350,6 +1350,81 @@ export function parseMrIngressosEventMetadata(html: string, url: string) {
   return parseTicketingEventMetadata(html, url);
 }
 
+function parseBrazilianMoneyCents(value: string) {
+  const normalized = value.replace(/\./g, "").replace(",", ".");
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) ? Math.round(parsed * 100) : 0;
+}
+
+function extractMrIngressosPriceBreakdown(visibleText: string) {
+  const pricePattern = /R\$\s*([\d.]+,\d{2})\s*\(\+\s*([\d.]+,\d{2})\s*Taxa\)/gi;
+  const prices: Array<{ baseCents: number; feeCents: number }> = [];
+  let match: RegExpExecArray | null;
+  while ((match = pricePattern.exec(visibleText)) !== null) {
+    const value = { baseCents: parseBrazilianMoneyCents(match[1]), feeCents: parseBrazilianMoneyCents(match[2]) };
+    if (value.baseCents > 0) prices.push(value);
+  }
+  const first = [...prices].sort((left, right) => left.baseCents - right.baseCents)[0];
+  const promotionRule = /compre\s+1\s+ganhe\s+2/i.exec(visibleText)?.[0];
+  return {
+    priceBaseCents: first?.baseCents,
+    feeCents: first?.feeCents,
+    promotionRule: promotionRule?.slice(0, 160),
+  };
+}
+
+export type RaEditorialEvent = {
+  title: string;
+  eventDate: string;
+  eventDateEstimated: true;
+  locationName: "Arena Jequitimar";
+  city: "Guarujá";
+  genre: "outside_scope";
+  rejectionReason: "genre";
+  editorialUrl: string;
+  officialTicketUrl?: string;
+};
+
+/** Parses the Arena Verão aggregate page without enabling it as a production source. */
+export function parseRaArenaVeranoEvents(html: string, editorialUrl: string): RaEditorialEvent[] {
+  const $ = load(html, undefined, false);
+  const text = $.root().text().replace(/\s+/g, " ");
+  const officialTicketUrl = $("a[href]").map((_, anchor) => $(anchor).attr("href") ?? "").get()
+    .map(href => new URL(href, editorialUrl).href)
+    .find(href => /(?:quero2ingressos|q2ingressos)/i.test(href));
+  const events = [
+    ["2027-01-03", "Natanzinho Lima"],
+    ["2027-01-10", "Jorge & Mateus"],
+    ["2027-01-17", "Menos é Mais"],
+    ["2027-01-22", "Pablo"],
+  ] as const;
+  return events.filter(([, title]) => text.toLocaleLowerCase("pt-BR").includes(title.toLocaleLowerCase("pt-BR"))).map(([date, title]) => ({
+    title: `Arena Verão Guarujá — ${title}`,
+    eventDate: date,
+    eventDateEstimated: true,
+    locationName: "Arena Jequitimar",
+    city: "Guarujá",
+    genre: "outside_scope",
+    rejectionReason: "genre",
+    editorialUrl,
+    officialTicketUrl,
+  }));
+}
+
+export type PublicDiscoveryAccessState = "healthy" | "blocked_cloudflare" | "route_unavailable" | "upstream_error";
+
+export function classifyPublicDiscoveryAccess(sourceKey: string, status: number): PublicDiscoveryAccessState {
+  if (status === 200) return "healthy";
+  if (status === 403) return "blocked_cloudflare";
+  if (status === 404 && (sourceKey === "public:ihoje" || sourceKey === "public:n4u")) return "route_unavailable";
+  return "upstream_error";
+}
+
+export function selectCanonicalAggregatorUrl(urls: string[], fallbackUrl: string) {
+  const official = urls.find(url => /(?:ingresse|articket|sympla|zig\.tickets|mringressos|weticket|ticket360)/i.test(url));
+  return official ?? fallbackUrl;
+}
+
 export function parseTicketingEventMetadata(html: string, url: string) {
   const jsonLd = readJsonLd(html);
   const location = jsonLd?.location && typeof jsonLd.location === "object" ? jsonLd.location as Record<string, unknown> : {};
@@ -1377,8 +1452,9 @@ export function parseTicketingEventMetadata(html: string, url: string) {
   const offerNote = [offers.name, offers.description].filter((value): value is string => typeof value === "string" && value.trim().length > 0).join(" — ").trim();
   const lotNote = visibleText.match(/(?:\d{1,2}[º°o]?|primeiro|segundo|terceiro)\s*lote[^.;|]{0,120}/i)?.[0]?.trim() ?? "";
   const priceNote = (offerNote || lotNote || undefined)?.slice(0, 255);
+  const mrPriceBreakdown: { priceBaseCents?: number; feeCents?: number; promotionRule?: string } = /mringressos\.com\.br/i.test(url) ? extractMrIngressosPriceBreakdown(visibleText) : {};
   if (!title || !eventDate || !locationName || !city) return undefined;
-  return { title, eventDate, eventDateEstimated: parsedDate?.timeEstimated === true, locationName, address: street, city, priceCents, priceNote, sourceUrl: url, imageUrl: meta("og:image"), text: visibleText.slice(0, 16_000) };
+  return { title, eventDate, eventDateEstimated: parsedDate?.timeEstimated === true, locationName, address: street, city, priceCents: mrPriceBreakdown.priceBaseCents ?? priceCents, priceNote, ...mrPriceBreakdown, sourceUrl: url, imageUrl: meta("og:image"), text: visibleText.slice(0, 16_000) };
 }
 
 export function parseArticketEventMetadata(html: string, url: string) {
@@ -1516,7 +1592,7 @@ export type PublicPage = {
   html: string;
   text: string;
   imageUrl: string;
-  adapter?: "blackpass" | "mringressos" | "ingresse" | "sympla" | "weticket" | "ticket360" | "zig" | "articket" | "parque-valongo" | "eventos-litoral" | "blue-med" | "gandaya" | "generic";
+  adapter?: "blackpass" | "mringressos" | "ingresse" | "sympla" | "weticket" | "ticket360" | "zig" | "articket" | "parque-valongo" | "eventos-litoral" | "blue-med" | "gandaya" | "ra-entretenimento" | "generic";
   adapterError?: string;
   durationMs?: number;
   structured?: Record<string, string | number | boolean | undefined> | Array<Record<string, string | number | boolean | undefined>>;
@@ -1572,6 +1648,8 @@ export function publicSourceKey(url: string) {
     if (host.includes("articket")) return "public:articket";
     if (host.endsWith("zig.tickets")) return "public:zig";
     if (/(?:^|\.)gandaya\.dance$/.test(host)) return "public:gandaya";
+    if (host.endsWith("raentretenimento.com")) return "public:raentretenimento";
+    if (host.endsWith("ihoje.com")) return "public:ihoje";
   } catch {
     // Keep malformed URLs under the generic public source.
   }
@@ -1650,7 +1728,7 @@ export async function fetchMrIngressosWithRetry(url: string, init: RequestInit, 
   throw lastError instanceof Error ? lastError : new Error("Falha de timeout no Mr Ingressos");
 }
 const MR_INGRESSOS_FETCH_TIMEOUT_MS = 20_000;
-const PUBLIC_FETCH_CONCURRENCY = 6;
+const PUBLIC_FETCH_CONCURRENCY = 4;
 export const DRY_RUN_PUBLIC_ITEM_LIMITS = { "public:zig": 12 } as const;
 
 export type DryRunSamplingSummary = {
@@ -1862,6 +1940,14 @@ async function fetchPublicPage(url: string, options: { dryRun?: boolean; signal?
     const structured = parseGandayaEventMetadata(eventPayload as GandayaEvent, url, { allowMissingClassification: true });
     if (!structured) throw createFetchError(`API pública Gandaya sem dados regionais completos para ${url}`);
     return { url, html: payloadText, text: structured.text, imageUrl: structured.imageUrl, structured, adapter: "gandaya" };
+  }
+  if (new URL(url).hostname.endsWith("raentretenimento.com")) {
+    const response = await fetchExternal(url, { headers: SANTOS_PUBLIC_REQUEST_HEADERS }, 20_000, false, options.signal);
+    const html = await readExternalBody(response);
+    const editorialEvents = parseRaArenaVeranoEvents(html, url);
+    const text = stripHtml(html);
+    if (!text) throw createFetchError("RA Entretenimento retornou conteúdo vazio");
+    return { url, html, text: text.slice(0, 16_000), imageUrl: readMetaTags(html)("og:image"), structured: editorialEvents, adapter: "ra-entretenimento", adapterError: editorialEvents.length === 0 ? "Página editorial da RA sem atrações reconhecidas." : undefined };
   }
   if (isWeTicketEventUrl(url)) {
     const response = await fetchExternal(url, { headers: WETICKET_REQUEST_HEADERS }, WETICKET_FETCH_TIMEOUT_MS, false, options.signal);
@@ -2158,7 +2244,7 @@ type PublicSourceReportInput = {
   pages: PromiseSettledResult<PublicPage>[];
   payloadEvents?: Array<Record<string, string | number | boolean>>;
   acceptedEvents?: Array<{ sourceKey: string }>;
-  rejectedEvents?: Array<{ sourceKey: string; reason: "invalidStructuredEvent" | "pastEvent" }>;
+  rejectedEvents?: Array<{ sourceKey: string; reason: "outsideTargetVenue" | "invalidStructuredEvent" | "pastEvent" }>;
   duplicateSourceKeys?: string[];
   sourceOutcomes?: Array<{ sourceKey: string; created: boolean; updated: boolean }>;
   regionalFiltered?: number;
@@ -2243,6 +2329,7 @@ function buildPublicSourceReports(input: PublicSourceReportInput): IngestionSour
     report.filtered += 1;
     report.rejectionReasons[rejected.reason] += 1;
     if (rejected.reason === "pastEvent") report.funnel!.rejectedByDate += 1;
+    else if (rejected.reason === "outsideTargetVenue") report.funnel!.rejectedByCity += 1;
     else report.funnel!.rejectedByGenre += 1;
   }
   for (const sourceKey of input.duplicateSourceKeys ?? []) {
@@ -2358,7 +2445,7 @@ export async function runIngestionPipeline(options: IngestionPipelineOptions = {
   let missingCoordinates = 0;
   let outOfBoundsCoordinates = 0;
   const acceptedEvents: Array<{ title: string; eventDate: Date; city: string; sourceKey: string }> = [];
-  const rejectedEvents: Array<{ sourceKey: string; reason: "invalidStructuredEvent" | "pastEvent" }> = [];
+  const rejectedEvents: Array<{ sourceKey: string; reason: "outsideTargetVenue" | "invalidStructuredEvent" | "pastEvent" }> = [];
   const duplicateSourceKeys: string[] = [];
   const sourceOutcomes: Array<{ sourceKey: string; created: boolean; updated: boolean }> = [];
   for (const event of payload.events) {
@@ -2372,9 +2459,15 @@ export async function runIngestionPipeline(options: IngestionPipelineOptions = {
     const eventBrand = getMonitoredPublicBrand(`${String(event.title)} ${String(event.summary ?? "")} ${String(event.sourceUrl ?? "")}`, sourceKey, activeBrands);
     const brandCityMatches = Boolean(eventBrand?.cities.some(brandCity => normalizeText(brandCity) === normalizeText(city)));
     const validCity = sourceKey === "public:gandaya" ? GANDAYA_REGIONAL_CITIES.some(allowed => normalizeText(allowed) === normalizeText(city)) : city === "Santos" || city === "Guarujá";
-    if (Number.isNaN(date.getTime()) || !validCity || (!matchesTargetVenue(`${locationName} ${address}`) && !brandCityMatches && sourceKey !== "public:gandaya") || !["show", "balada", "evento_musical"].includes(category) || !["funk", "house_eletronica", "rap_trap"].includes(genre)) {
+    const venueAllowed = matchesTargetVenue(`${locationName} ${address}`) || brandCityMatches || sourceKey === "public:gandaya";
+    if (Number.isNaN(date.getTime()) || !validCity || !["show", "balada", "evento_musical"].includes(category) || !["funk", "house_eletronica", "rap_trap"].includes(genre)) {
       filteredByReason.invalidStructuredEvent += 1;
       rejectedEvents.push({ sourceKey, reason: "invalidStructuredEvent" });
+      continue;
+    }
+    if (!venueAllowed) {
+      filteredByReason.outsideTargetVenue += 1;
+      rejectedEvents.push({ sourceKey, reason: "outsideTargetVenue" });
       continue;
     }
     try { assertEventDateIsCurrentOrFuture(date, new Date(), String(event.title)); } catch { filteredByReason.pastEvent += 1; rejectedEvents.push({ sourceKey, reason: "pastEvent" }); continue; }

@@ -809,6 +809,7 @@ export const DEFAULT_INGESTION_SOURCES = [
   { sourceKey: "public:sympla", name: "Sympla", kind: "public" as const, handle: null, url: "https://www.sympla.com.br/eventos/santos-sp" },
   { sourceKey: "public:weticket", name: "WeTicket", kind: "public" as const, handle: null, url: "https://www.weticket.com.br/" },
   { sourceKey: "public:gandaya", name: "Gandaya", kind: "public" as const, handle: null, url: "https://gandaya.dance/" },
+  { sourceKey: "public:raentretenimento", name: "RA Entretenimento — editorial", kind: "public" as const, handle: null, url: "https://raentretenimento.com/eventos/ingressos-desconto-arena-verao-guaruja/", isEnabled: 0 as const, frequencyMinutes: 10080, p95LatencyThresholdMs: 20_000 },
 ];
 
 async function ensureDefaultIngestionSources(db: Awaited<ReturnType<typeof getDb>>) {

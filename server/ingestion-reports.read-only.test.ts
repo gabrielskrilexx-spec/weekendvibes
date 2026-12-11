@@ -1,5 +1,15 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  getDb: vi.fn(),
+}));
+
+vi.mock("./db", async importOriginal => ({
+  ...(await importOriginal<typeof import("./db")>()),
+  getDb: mocks.getDb,
+}));
+
 import { listIngestionReport, runReportStage, toSafeIsoDate } from "./ingestion-reports";
 import { getDatabaseErrorDiagnostic, getDatabaseErrorLogContext, toPostgresDateParameter } from "./db";
 import { readFileSync as readSqlFile } from "node:fs";
@@ -22,6 +32,7 @@ describe("listIngestionReport — contrato somente leitura", () => {
   });
 
   it("não transforma banco indisponível em relatório vazio", async () => {
+    mocks.getDb.mockResolvedValueOnce(null);
     await expect(listIngestionReport(5, { periodDays: 7 })).rejects.toMatchObject({
       code: "SERVICE_UNAVAILABLE",
       message: expect.stringContaining("banco de dados"),

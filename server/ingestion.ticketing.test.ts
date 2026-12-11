@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { formatArticketSourceName } from "./db";
-import { ARTICKET_FETCH_TIMEOUT_MS, BLACKPASS_FETCH_TIMEOUT_MS, BLUE_MED_FETCH_TIMEOUT_MS, buildPublicEventIdentity, containsTargetVenue, discoverArticketEventLinks, EVENTOS_LITORAL_FETCH_TIMEOUT_MS, extractMrIngressosListingEvents, extractPublicEventLinks, filterArticketRegionalCandidates, getIngresseFetchTimeoutMs, getMonitoredPublicBrand, getPublicCatalogFallbackUrls, getTrackedPublicBrand, isArticketRegionalCandidate, matchesPublicTarget, matchesTrackedPublicBrand, PARQUE_VALONGO_FETCH_TIMEOUT_MS, parseArticketEventMetadata, parseBlackPassCatalogEvent, parseBlackPassEventMetadata, parseBlueMedAgendaEvents, parseEventosLitoralOrganizerMetadata, parseMrIngressosEventMetadata, parseParqueValongoEventMetadata, parseSymplaEventMetadata, parseTicket360EventMetadata, parseTicketingEventMetadata, parseWeTicketEventMetadata, publicSourceKey, SYMPLA_FETCH_TIMEOUT_MS, WETICKET_FETCH_TIMEOUT_MS } from "./ingestion";
+import { ARTICKET_FETCH_TIMEOUT_MS, BLACKPASS_FETCH_TIMEOUT_MS, BLUE_MED_FETCH_TIMEOUT_MS, buildPublicEventIdentity, classifyPublicDiscoveryAccess, containsTargetVenue, discoverArticketEventLinks, EVENTOS_LITORAL_FETCH_TIMEOUT_MS, extractMrIngressosListingEvents, extractPublicEventLinks, filterArticketRegionalCandidates, getIngresseFetchTimeoutMs, getMonitoredPublicBrand, getPublicCatalogFallbackUrls, getTrackedPublicBrand, isArticketRegionalCandidate, matchesPublicTarget, matchesTrackedPublicBrand, PARQUE_VALONGO_FETCH_TIMEOUT_MS, parseArticketEventMetadata, parseBlackPassCatalogEvent, parseBlackPassEventMetadata, parseBlueMedAgendaEvents, parseEventosLitoralOrganizerMetadata, parseMrIngressosEventMetadata, parseRaArenaVeranoEvents, parseParqueValongoEventMetadata, parseSymplaEventMetadata, parseTicket360EventMetadata, parseTicketingEventMetadata, parseWeTicketEventMetadata, publicSourceKey, selectCanonicalAggregatorUrl, SYMPLA_FETCH_TIMEOUT_MS, WETICKET_FETCH_TIMEOUT_MS } from "./ingestion";
 
 describe("adapters de ticketeiras oficiais", () => {
   it("reconhece marcas monitoradas dinamicamente só nas plataformas configuradas", () => {
@@ -106,6 +106,41 @@ describe("adapters de ticketeiras oficiais", () => {
     })}</script>`;
     const parsed = parseMrIngressosEventMetadata(html, "https://mringressos.com.br/comprar/439/isso-e-boteco");
     expect(parsed).toMatchObject({ title: "Isso é Boteco", city: "Guarujá", priceCents: 4550 });
+  });
+
+  it("separa preço base, taxa e promoção do MR Ingressos", () => {
+    const html = `<title>Baile do Invictus</title><main>Baile do Invictus Mix, Funk 11 de dezembro de 2026 Abertura das Portas: 22h00 Rua Francisco Alves, 72, Pae Cara - Guarujá/SP Amazonense 1º lote - Compre 1 Ganhe 2 R$ 50,00 (+ 5,00 Taxa) 1º lote - Unissex R$ 30,00 (+ 3,00 Taxa)</main>`;
+    expect(parseMrIngressosEventMetadata(html, "https://mringressos.com.br/comprar/493/baile-do-invictus")).toMatchObject({
+      priceCents: 3000,
+      priceBaseCents: 3000,
+      feeCents: 300,
+      promotionRule: "Compre 1 Ganhe 2",
+    });
+  });
+
+  it("separa as quatro datas da página editorial da RA e normaliza Guarujá", () => {
+    const html = `<main>Arena Verão Guarujá 2027 Arena Jequitimar Natanzinho Lima 03/01/2027 Jorge &amp; Mateus 10/01/2027 Menos é Mais 17/01/2027 Pablo 22/01/2027 <a href="https://www.quero2ingressos.com.br/arena-verao">Comprar</a></main>`;
+    const parsed = parseRaArenaVeranoEvents(html, "https://raentretenimento.com/eventos/ingressos-desconto-arena-verao-guaruja/");
+    expect(parsed).toHaveLength(4);
+    expect(parsed[2]).toMatchObject({ city: "Guarujá", locationName: "Arena Jequitimar", rejectionReason: "genre", officialTicketUrl: "https://www.quero2ingressos.com.br/arena-verao" });
+  });
+
+  it("reconhece RA e iHoje como fontes públicas sem relaxar o filtro editorial", () => {
+    expect(publicSourceKey("https://raentretenimento.com/eventos/ingressos-desconto-arena-verao-guaruja/")).toBe("public:raentretenimento");
+    expect(publicSourceKey("https://ihoje.com/santos/eventos")).toBe("public:ihoje");
+  });
+
+  it("distingue bloqueio Cloudflare de rota n4u inexistente", () => {
+    expect(classifyPublicDiscoveryAccess("public:ihoje", 403)).toBe("blocked_cloudflare");
+    expect(classifyPublicDiscoveryAccess("public:n4u", 404)).toBe("route_unavailable");
+    expect(classifyPublicDiscoveryAccess("public:n4u", 200)).toBe("healthy");
+  });
+
+  it("prioriza a bilheteria oficial sobre o link do agregador", () => {
+    expect(selectCanonicalAggregatorUrl([
+      "https://ihoje.com/events/pandance-Bmn7flVCKCJF",
+      "https://articket.com.br/e/7424/pandance?utm_source=ihoje",
+    ], "https://ihoje.com/events/pandance-Bmn7flVCKCJF")).toBe("https://articket.com.br/e/7424/pandance?utm_source=ihoje");
   });
 
   it("descobre cards reais do catálogo Mr Ingressos e deduplica destaque/agenda", () => {
