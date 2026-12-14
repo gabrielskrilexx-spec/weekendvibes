@@ -101,7 +101,7 @@ describe("public ingestion dry-run", () => {
   });
 
   it("pula fonte pública em cooldown sem realizar uma requisição HTTP", async () => {
-    process.env.INGESTION_FOCUS_URLS = "https://www.sympla.com.br/eventos/santos-sp";
+    process.env.INGESTION_FOCUS_URLS = "https://www.sympla.com.br/eventos?city=santos-sp";
     vi.mocked(allowSourceAttempt).mockResolvedValue({ sourceKey: "public:sympla", state: "open", failureCount: 1, allowed: false, nextAttemptAt: new Date("2026-11-10T00:00:00.000Z") });
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);

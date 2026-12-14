@@ -160,7 +160,7 @@ describe("adapters de ticketeiras oficiais", () => {
       "https://blackpass.com.br/events",
       "https://api.blackpass.com.br/events/list",
     ]);
-    expect(getPublicCatalogFallbackUrls("https://www.sympla.com.br/eventos/santos-sp")).toEqual([]);
+    expect(getPublicCatalogFallbackUrls("https://www.sympla.com.br/eventos?city=santos-sp")).toEqual([]);
   });
 
   it("normaliza variações de rotas Blacktag e slugs personalizados do Ingresse", () => {
@@ -174,7 +174,7 @@ describe("adapters de ticketeiras oficiais", () => {
     expect(extractPublicEventLinks(ingresse, "https://www.ingresse.com/")).toEqual([
       "https://www.ingresse.com/laroc-guaruja-apresenta-dubdogz-nostalgia/",
     ]);
-    expect(extractPublicEventLinks('<script>"/eventos/santos-sp"</script>', "https://www.sympla.com.br/eventos/santos-sp")).toEqual([]);
+    expect(extractPublicEventLinks('<script>"/eventos/santos-sp"</script>', "https://www.sympla.com.br/eventos?city=santos-sp")).toEqual([]);
   });
 
   it("normaliza o estado JSON público de um evento Sympla", () => {
@@ -189,7 +189,7 @@ describe("adapters de ticketeiras oficiais", () => {
   });
 
   it("descobre links de eventos Sympla em páginas de busca", () => {
-    expect(extractPublicEventLinks('<a href="/evento/festa-house/123">Festa</a>', "https://www.sympla.com.br/eventos/santos-sp")).toEqual(["https://www.sympla.com.br/evento/festa-house/123"]);
+    expect(extractPublicEventLinks('<a href="/evento/festa-house/123">Festa</a>', "https://www.sympla.com.br/eventos?city=santos-sp")).toEqual(["https://www.sympla.com.br/evento/festa-house/123"]);
     expect(SYMPLA_FETCH_TIMEOUT_MS).toBe(20_000);
   });
 

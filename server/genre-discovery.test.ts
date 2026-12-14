@@ -85,8 +85,8 @@ describe("Radar de descoberta por estilo", () => {
 
   it("mantém sementes exploratórias de Santos e Guarujá para as bilheteiras suportadas", () => {
     expect(DISCOVERY_REGIONAL_SOURCE_URLS).toEqual(expect.arrayContaining([
-      "https://www.sympla.com.br/eventos/santos-sp",
-      "https://www.sympla.com.br/eventos/guaruja-sp",
+      "https://www.sympla.com.br/eventos?city=santos-sp",
+      "https://www.sympla.com.br/eventos?city=guaruja-sp",
       "https://zig.tickets/pt-BR?city=santos",
       "https://zig.tickets/pt-BR?city=guaruja",
       "https://blacktag.com.br/?city=santos",
@@ -119,7 +119,7 @@ describe("Radar de descoberta por estilo", () => {
   });
 
   it("expande uma listagem Sympla sem tratar a própria listagem como evento", () => {
-    const catalog = "https://www.sympla.com.br/eventos/guaruja-sp";
+    const catalog = "https://www.sympla.com.br/eventos?city=guaruja-sp";
     const html = `<a href="/evento/baile-guaruja/123">Baile Trap Guarujá</a><script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ events: [{ url: "https://www.sympla.com.br/evento/funk-guaruja/456" }] })}</script>`;
     expect(isPublicCatalogUrl(catalog)).toBe(true);
     expect(extractPublicEventLinks(html, catalog)).toEqual(expect.arrayContaining([
@@ -163,7 +163,7 @@ describe("Radar de descoberta por estilo", () => {
     delete process.env.APIFY_API_TOKEN;
     delete process.env.APIFY_CATALOG_ACTOR_ID;
     try {
-      await expect(fetchApifyCatalogLinks(["https://www.sympla.com.br/eventos/santos-sp"])).resolves.toMatchObject({ links: [], attempted: false, status: "not_configured" });
+      await expect(fetchApifyCatalogLinks(["https://www.sympla.com.br/eventos?city=santos-sp"])).resolves.toMatchObject({ links: [], attempted: false, status: "not_configured" });
     } finally {
       if (token === undefined) delete process.env.APIFY_API_TOKEN; else process.env.APIFY_API_TOKEN = token;
       if (actor === undefined) delete process.env.APIFY_CATALOG_ACTOR_ID; else process.env.APIFY_CATALOG_ACTOR_ID = actor;
@@ -172,12 +172,12 @@ describe("Radar de descoberta por estilo", () => {
 
   it("monta payload Apify com startUrls e pageFunction explícita para /evento/", () => {
     const payload = buildApifyCatalogPayload([
-      "https://www.sympla.com.br/eventos/santos-sp",
-      "https://www.sympla.com.br/eventos/guaruja-sp",
+      "https://www.sympla.com.br/eventos?city=santos-sp",
+      "https://www.sympla.com.br/eventos?city=guaruja-sp",
     ], "apify~puppeteer-scraper");
     expect(payload.startUrls).toEqual([
-      { url: "https://www.sympla.com.br/eventos/santos-sp" },
-      { url: "https://www.sympla.com.br/eventos/guaruja-sp" },
+      { url: "https://www.sympla.com.br/eventos?city=santos-sp" },
+      { url: "https://www.sympla.com.br/eventos?city=guaruja-sp" },
     ]);
     expect(payload.pageFunction).toContain("href");
     expect(payload.pageFunction).toContain("evento");
@@ -193,28 +193,28 @@ describe("Radar de descoberta por estilo", () => {
 
   it("mantém URLs Bileto extraídas pelo Actor na validação do dataset", () => {
     const dataset = JSON.stringify([{ url: "https://bileto.sympla.com.br/event/baile-trap-123", title: "Baile Trap" }]);
-    expect(extractEmbeddedPublicEventUrls(dataset, "https://www.sympla.com.br/eventos/santos-sp")).toEqual([
+    expect(extractEmbeddedPublicEventUrls(dataset, "https://www.sympla.com.br/eventos?city=santos-sp")).toEqual([
       "https://bileto.sympla.com.br/event/baile-trap-123",
     ]);
   });
 
   it("injeta os dois catálogos Sympla mesmo quando a fonte não está habilitada", () => {
     expect(getExploratoryApifyCatalogUrls()).toEqual([
-      "https://www.sympla.com.br/eventos/santos-sp",
-      "https://www.sympla.com.br/eventos/guaruja-sp",
+      "https://www.sympla.com.br/eventos?city=santos-sp",
+      "https://www.sympla.com.br/eventos?city=guaruja-sp",
     ]);
   });
 
   it("limita o scraper Apify de navegador aos dois catálogos Sympla", () => {
     const payload = buildApifyCatalogPayload([
-      "https://www.sympla.com.br/eventos/santos-sp",
-      "https://www.sympla.com.br/eventos/guaruja-sp",
+      "https://www.sympla.com.br/eventos?city=santos-sp",
+      "https://www.sympla.com.br/eventos?city=guaruja-sp",
       "https://blackpass.com.br/?city=santos",
       "https://gandaya.dance/?city=guaruja",
     ], "apify~puppeteer-scraper");
     expect(payload.startUrls).toEqual([
-      { url: "https://www.sympla.com.br/eventos/santos-sp" },
-      { url: "https://www.sympla.com.br/eventos/guaruja-sp" },
+      { url: "https://www.sympla.com.br/eventos?city=santos-sp" },
+      { url: "https://www.sympla.com.br/eventos?city=guaruja-sp" },
     ]);
     expect(payload.startUrls).not.toEqual(expect.arrayContaining([{ url: expect.stringContaining("blackpass") }]));
     expect(payload.startUrls).not.toEqual(expect.arrayContaining([{ url: expect.stringContaining("gandaya") }]));
@@ -236,8 +236,8 @@ describe("Radar de descoberta por estilo", () => {
       expect(requestUrl).toContain("/acts/apify~puppeteer-scraper/");
       const body = JSON.parse(String((fetchMock.mock.calls[0]?.[1] as RequestInit)?.body));
       expect(body.startUrls).toEqual([
-        { url: "https://www.sympla.com.br/eventos/santos-sp" },
-        { url: "https://www.sympla.com.br/eventos/guaruja-sp" },
+        { url: "https://www.sympla.com.br/eventos?city=santos-sp" },
+        { url: "https://www.sympla.com.br/eventos?city=guaruja-sp" },
       ]);
     } finally {
       vi.unstubAllGlobals();
@@ -291,13 +291,13 @@ describe("Radar de descoberta por estilo", () => {
   });
 
   it("mantém catálogos Sympla elegíveis ao Apify mesmo em cooldown exploratório", () => {
-    const catalog = "https://www.sympla.com.br/eventos/santos-sp";
+    const catalog = "https://www.sympla.com.br/eventos?city=santos-sp";
     expect(shouldRunApifyCatalogFallback(catalog, { circuitOpen: true }, { exploratoryApify: true })).toBe(true);
     expect(shouldRunApifyCatalogFallback(catalog, { circuitOpen: true }, {})).toBe(false);
   });
 
   it("aceita rotas /evento/, /eventos/, /e/ e /event/ no payload do Actor", () => {
-    const payload = buildApifyCatalogPayload(["https://www.sympla.com.br/eventos/santos-sp"], "apify~cheerio-scraper");
+    const payload = buildApifyCatalogPayload(["https://www.sympla.com.br/eventos?city=santos-sp"], "apify~cheerio-scraper");
     expect(payload.pageFunction).toContain("evento");
     expect(payload.pageFunction).toContain("eventos");
     expect(payload.pageFunction).toContain("(?:evento|eventos|e|event)");
@@ -308,7 +308,7 @@ describe("Radar de descoberta por estilo", () => {
       { url: "https://articket.com.br/e/7522/kelvinho", title: "Kelvinho" },
       { url: "https://blackpass.com.br/event/funk-santos", title: "Funk" },
     ]);
-    expect(extractEmbeddedPublicEventUrls(dataset, "https://www.sympla.com.br/eventos/santos-sp")).toEqual(expect.arrayContaining([
+    expect(extractEmbeddedPublicEventUrls(dataset, "https://www.sympla.com.br/eventos?city=santos-sp")).toEqual(expect.arrayContaining([
       "https://www.sympla.com.br/evento/trap-santos/123",
       "https://blacktag.com.br/eventos/baile-guaruja",
       "https://articket.com.br/e/7522/kelvinho",
@@ -326,11 +326,11 @@ describe("Radar de descoberta por estilo", () => {
     ]), { status: 200, headers: { "content-type": "application/json" } }));
     vi.stubGlobal("fetch", fetchMock);
     try {
-      const result = await fetchApifyCatalogLinks(["https://www.sympla.com.br/eventos/santos-sp"]);
+      const result = await fetchApifyCatalogLinks(["https://www.sympla.com.br/eventos?city=santos-sp"]);
       expect(result).toMatchObject({ links: ["https://www.sympla.com.br/evento/trap-santos/123"], attempted: true, status: "succeeded" });
       const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
       const body = JSON.parse(String(request?.body));
-      expect(body.startUrls).toEqual([{ url: "https://www.sympla.com.br/eventos/santos-sp" }]);
+      expect(body.startUrls).toEqual([{ url: "https://www.sympla.com.br/eventos?city=santos-sp" }]);
       expect(body.pageFunction).toContain("evento");
     } finally {
       vi.unstubAllGlobals();
@@ -354,7 +354,7 @@ describe("Radar de descoberta por estilo", () => {
     const next = JSON.stringify({ props: { pageProps: { events: [{ name: "Trap Santos", url: "/evento/trap-santos/123" }] } } });
     const itemList = JSON.stringify({ "@type": "ItemList", itemListElement: [{ url: "https://www.sympla.com.br/evento/rap-guaruja/456" }] });
     const html = `<script id="__NEXT_DATA__" type="application/json">${next}</script><script type="application/ld+json">${itemList}</script>`;
-    expect(extractEmbeddedPublicEventUrls(html, "https://www.sympla.com.br/eventos/santos-sp")).toEqual(expect.arrayContaining([
+    expect(extractEmbeddedPublicEventUrls(html, "https://www.sympla.com.br/eventos?city=santos-sp")).toEqual(expect.arrayContaining([
       "https://www.sympla.com.br/evento/trap-santos/123",
       "https://www.sympla.com.br/evento/rap-guaruja/456",
     ]));

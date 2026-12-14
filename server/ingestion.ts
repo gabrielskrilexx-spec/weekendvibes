@@ -22,8 +22,8 @@ const DEFAULT_SOURCE_URLS = [
   "https://www.ingresse.com/",
   "https://blackpass.com.br/",
   "https://mringressos.com.br/",
-  "https://www.sympla.com.br/eventos/santos-sp",
-  "https://www.sympla.com.br/eventos/guaruja-sp",
+  "https://www.sympla.com.br/eventos?city=santos-sp",
+  "https://www.sympla.com.br/eventos?city=guaruja-sp",
   "https://www.weticket.com.br/",
   "https://gandaya.dance/",
   "https://weticket.com.br/ap-22-edio-helloween-pedro-qua",
@@ -176,8 +176,8 @@ export function filterExplicitPublicSourceUrls(urls: string[], requestedUrls?: s
 }
 
 export const EXPLORATORY_APIFY_CATALOG_URLS = [
-  "https://www.sympla.com.br/eventos/santos-sp",
-  "https://www.sympla.com.br/eventos/guaruja-sp",
+  "https://www.sympla.com.br/eventos?city=santos-sp",
+  "https://www.sympla.com.br/eventos?city=guaruja-sp",
 ] as const;
 
 export function getExploratoryApifyCatalogUrls(requestedUrls?: string[]) {

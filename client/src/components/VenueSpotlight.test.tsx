@@ -5,7 +5,7 @@ import VenueSpotlight from "./VenueSpotlight";
 
 const event = { id: 1, title: "Jamboo Session Santos", eventDate: "2030-11-23T20:00:00-03:00", locationName: "Casa 412" } as never;
 const curatedVenues = [
-  ["guaruja-golf-club", "Guarujá Golf Club"], ["goat", "GOAT"], ["curvao-surf-house", "Curvão Surf House"], ["boteco-almare", "Boteco Al Mare"], ["lucky-scope", "Lucky Scope · Nosso After"], ["praio", "Praiô"], ["praia-verde-beach-club", "Praia Verde Beach Club"], ["flamingos", "Flamingos"], ["vallum-garden", "Vallum Garden"], ["blue-med-convention-center", "Blue Med Convention Center"], ["parque-valongo", "Parque Valongo"], ["casa-412", "Casa 412"], ["laroc-club", "Laroc Club"], ["o-beco", "O Beco"], ["dolores", "Dolores Bar & Restaurante"], ["projac-bar", "Projac Bar"], ["meu-lugar", "Meu Lugar"], ["moby-dick", "Moby Dick"], ["arena-club", "Arena Club"], ["yellow-house", "Yellow House"],
+  ["guaruja-golf-club", "Guarujá Golf Club"], ["goat", "GOAT"], ["curvao-surf-house", "Curvão Surf House"], ["boteco-almare", "Boteco Al Mare"], ["lucky-scope", "Lucky Scope · Nosso After"], ["praio", "Praiô"], ["praia-verde-beach-club", "Praia Verde Beach Club"], ["flamingos", "Flamingos"], ["vallum-garden", "Vallum Garden"], ["blue-med-convention-center", "Blue Med Convention Center"], ["parque-valongo", "Parque Valongo"], ["casa-412", "Casa 412"], ["laroc-club", "Laroc Club"], ["o-beco", "O Beco"], ["dolores", "Dolores Bar & Restaurante"], ["projac-bar", "Projac Bar"], ["meu-lugar", "Meu Lugar"], ["moby-dick", "Moby Dick"], ["arena-club", "Arena Club"], ["yellow-house", "Yellow House"], ["arena-jequitimar", "Arena Jequitimar"], ["casa-grande-hotel-resort", "Casa Grande Hotel Resort"], ["arcos-do-valongo", "Arcos do Valongo"], ["ativa-house", "Ativa House"], ["osuco", "Osuco"], ["verilonguinho", "Verilonguinho"],
 ] as const;
 
 function dynamicCatalog() {
@@ -13,11 +13,11 @@ function dynamicCatalog() {
 }
 
 describe("VenueSpotlight", () => {
-  it("exibe somente os dez palcos oficiais com imagens e sem locais removidos", () => {
+  it("exibe os 26 palcos oficiais com imagens e sem venues fora da allowlist", () => {
     const markup = renderToStaticMarkup(<VenueSpotlight selectedVenue="" onSelect={vi.fn()} events={[]} dynamicVenues={dynamicCatalog()} />);
     for (const [, name] of curatedVenues) expect(markup).toContain(name.replaceAll("&", "&amp;"));
-    expect(markup.match(/https:\/\/example\.com\/venue-cover\.jpg/g)?.length).toBe(20);
-    for (const removed of ["Casa Grande Hotel Resort", "Goat Dining Club", "Mendes Convention Center", "Moby House", "Osuco", "Arcos do Valongo", "Goat Club"]) expect(markup).not.toContain(removed);
+    expect(markup.match(/https:\/\/example\.com\/venue-cover\.jpg/g)?.length).toBe(26);
+    for (const removed of ["Amazonense", "Klubinho", "Unidos do Morro"]) expect(markup).not.toContain(removed);
     expect(markup).not.toContain("casa-412 · Casa 412");
   });
 

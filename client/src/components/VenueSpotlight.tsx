@@ -46,6 +46,12 @@ export const FEATURED_VENUES: Venue[] = [
   { key: "moby-dick", name: "Moby Dick", aliases: "Boqueirão · Av. Vicente de Carvalho, 30 · Santos - SP", city: "Santos", imageUrl: "/images/venues/moby-dick.jpg", description: "Casa tradicional de shows e noites especiais em Santos.", query: "Moby Dick" },
   { key: "arena-club", name: "Arena Club", aliases: "Vila Mathias · Av. Senador Pinheiro Machado, 33 · Santos - SP", city: "Santos", imageUrl: "/venues/arena-club.webp", description: "Casa de shows, rock, reggae e música alternativa na Vila Mathias.", query: "Arena Club Santos" },
   { key: "yellow-house", name: "Yellow House", aliases: "Rua do Comércio, nº 111 – Centro, Santos/SP (CEP 11010-122)", city: "Santos", imageUrl: "/images/venues/yellow-house.jpg", description: "Casa de shows e música urbana na Rua do Comércio, no Centro de Santos.", query: "Yellow House Santos" },
+  { key: "arena-jequitimar", name: "Arena Jequitimar", aliases: "Guarujá - SP", city: "Guarujá", imageUrl: FALLBACK_IMAGE, description: "Espaço de eventos no Guarujá para shows, festas e experiências especiais.", query: "Arena Jequitimar Guarujá" },
+  { key: "casa-grande-hotel-resort", name: "Casa Grande Hotel Resort", aliases: "Enseada · Guarujá - SP", city: "Guarujá", imageUrl: FALLBACK_IMAGE, description: "Hotel e espaço de eventos tradicional da Enseada, no Guarujá.", query: "Casa Grande Hotel Resort Guarujá" },
+  { key: "arcos-do-valongo", name: "Arcos do Valongo", aliases: "Centro histórico · Santos - SP", city: "Santos", imageUrl: FALLBACK_IMAGE, description: "Espaço histórico no Centro de Santos para música, cultura e eventos.", query: "Arcos do Valongo Santos" },
+  { key: "ativa-house", name: "Ativa House", aliases: "Santos - SP", city: "Santos", imageUrl: FALLBACK_IMAGE, description: "Casa de eventos e música urbana em Santos.", query: "Ativa House Santos" },
+  { key: "osuco", name: "Osuco", aliases: "Santos - SP", city: "Santos", imageUrl: FALLBACK_IMAGE, description: "Espaço cultural e de eventos em Santos.", query: "Osuco Santos" },
+  { key: "verilonguinho", name: "Verilonguinho", aliases: "Santos - SP", city: "Santos", imageUrl: FALLBACK_IMAGE, description: "Espaço de eventos e programação musical em Santos.", query: "Verilonguinho Santos" },
 ];
 
 export function formatVenueEventDate(value: string | Date) {

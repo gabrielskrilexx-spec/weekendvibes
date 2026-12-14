@@ -710,6 +710,12 @@ const OFFICIAL_VENUE_CATALOG: Array<{
   { slug: "moby-dick", canonicalName: "Moby Dick", city: "Santos", match: ["moby dick"], query: "Moby Dick", imageUrl: "/venues/mobydick.webp", description: "Casa tradicional de shows e noites especiais em Santos." },
   { slug: "arena-club", canonicalName: "Arena Club", city: "Santos", match: ["arena club", "arena bar club"], query: "Arena Club Santos", imageUrl: "/venues/arena-club.webp", description: "Casa de shows, rock, reggae e música alternativa na Vila Mathias." },
   { slug: "yellow-house", canonicalName: "Yellow House", city: "Santos", match: ["yellow house"], query: "Yellow House Santos", imageUrl: "/images/venues/yellow-house.jpg", description: "Casa de shows e música urbana na Rua do Comércio, no Centro de Santos." },
+  { slug: "arena-jequitimar", canonicalName: "Arena Jequitimar", city: "Guarujá", match: ["arena jequitimar"], query: "Arena Jequitimar Guarujá", imageUrl: VENUE_FALLBACK_IMAGE, description: "Espaço de eventos no Guarujá para shows, festas e experiências especiais." },
+  { slug: "casa-grande-hotel-resort", canonicalName: "Casa Grande Hotel Resort", city: "Guarujá", match: ["casa grande hotel", "casa grande hotel resort"], query: "Casa Grande Hotel Resort Guarujá", imageUrl: VENUE_FALLBACK_IMAGE, description: "Hotel e espaço de eventos tradicional da Enseada, no Guarujá." },
+  { slug: "arcos-do-valongo", canonicalName: "Arcos do Valongo", city: "Santos", match: ["arcos do valongo"], query: "Arcos do Valongo Santos", imageUrl: VENUE_FALLBACK_IMAGE, description: "Espaço histórico no Centro de Santos para música, cultura e eventos." },
+  { slug: "ativa-house", canonicalName: "Ativa House", city: "Santos", match: ["ativa house"], query: "Ativa House Santos", imageUrl: VENUE_FALLBACK_IMAGE, description: "Casa de eventos e música urbana em Santos." },
+  { slug: "osuco", canonicalName: "Osuco", city: "Santos", match: ["osuco"], query: "Osuco Santos", imageUrl: VENUE_FALLBACK_IMAGE, description: "Espaço cultural e de eventos em Santos." },
+  { slug: "verilonguinho", canonicalName: "Verilonguinho", city: "Santos", match: ["verilonguinho"], query: "Verilonguinho Santos", imageUrl: VENUE_FALLBACK_IMAGE, description: "Espaço de eventos e programação musical em Santos." },
 ] as const;
 
 export async function listActiveVenueCatalog(dbOverride?: Awaited<ReturnType<typeof getDb>>): Promise<ActiveVenueCatalogItem[]> {
@@ -806,7 +812,7 @@ export const DEFAULT_INGESTION_SOURCES = [
   { sourceKey: "public:blacktag", name: "Blacktag", kind: "public" as const, handle: null, url: "https://blacktag.com.br/" },
   { sourceKey: "public:zig", name: "Zig Tickets", kind: "public" as const, handle: null, url: "https://zig.tickets/" },
   { sourceKey: "public:ingresse", name: "Ingresse", kind: "public" as const, handle: null, url: "https://www.ingresse.com/" },
-  { sourceKey: "public:sympla", name: "Sympla", kind: "public" as const, handle: null, url: "https://www.sympla.com.br/eventos/santos-sp" },
+  { sourceKey: "public:sympla", name: "Sympla", kind: "public" as const, handle: null, url: "https://www.sympla.com.br/eventos?city=santos-sp" },
   { sourceKey: "public:weticket", name: "WeTicket", kind: "public" as const, handle: null, url: "https://www.weticket.com.br/" },
   { sourceKey: "public:gandaya", name: "Gandaya", kind: "public" as const, handle: null, url: "https://gandaya.dance/" },
   { sourceKey: "public:raentretenimento", name: "RA Entretenimento — editorial", kind: "public" as const, handle: null, url: "https://raentretenimento.com/eventos/ingressos-desconto-arena-verao-guaruja/", isEnabled: 0 as const, frequencyMinutes: 10080, p95LatencyThresholdMs: 20_000 },

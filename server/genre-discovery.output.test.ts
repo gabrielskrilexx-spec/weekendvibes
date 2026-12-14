@@ -88,8 +88,8 @@ describe("Contrato de saída do Radar de descoberta", () => {
           apifyStatus: "failed",
           apifyMessage: "Actor indisponível",
           apifyUrls: [
-            "https://www.sympla.com.br/eventos/santos-sp",
-            "https://www.sympla.com.br/eventos/guaruja-sp",
+            "https://www.sympla.com.br/eventos?city=santos-sp",
+            "https://www.sympla.com.br/eventos?city=guaruja-sp",
           ],
         },
         {

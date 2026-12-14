@@ -14,7 +14,7 @@ describe("ticketing catalog audit", () => {
     expect(isExplicitTicketingEventUrl("https://blacktag.com.br/eventos/house-night")).toBe(true);
     expect(isExplicitTicketingEventUrl("https://articket.com.br/e/7163/feijuca-no-arcos")).toBe(true);
     expect(isExplicitTicketingEventUrl("https://www.ingresse.com/laroc-guaruja-apresenta-dubdogz-nostalgia/")).toBe(true);
-    expect(isExplicitTicketingEventUrl("https://www.sympla.com.br/eventos/santos-sp")).toBe(false);
+    expect(isExplicitTicketingEventUrl("https://www.sympla.com.br/eventos?city=santos-sp")).toBe(false);
     expect(safeTicketingUrl("https://zig.tickets/eventos/house-night?access_token=private#tickets")).toBe("https://zig.tickets/eventos/house-night");
   });
 
