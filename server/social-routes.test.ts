@@ -59,7 +59,8 @@ describe("rotas sociais públicas", () => {
     expect(html).toContain("<title>Festa Teste • Casa Teste, Santos | WeekendVibes</title>");
     expect(html).toContain('property="og:title" content="Festa Teste • Casa Teste, Santos | WeekendVibes"');
     expect(html).toContain('property="og:url" content="https://weekendvibes.example/eventos/festa-teste"');
-    expect(html).toContain('property="og:image" content="https://preview-weekendvibes.example/og/event/festa-teste.png"');
+    expect(html).toContain('property="og:image" content="https://weekendvibes.example/og/event/festa-teste.png"');
+    expect(html).not.toContain("preview-weekendvibes.example");
     expect(html).toContain('<noscript><main aria-label="Festa Teste">');
     expect(html).toContain("Uma noite especial em Santos.");
     expect(html).toContain('<div id="root"></div>');
@@ -72,7 +73,7 @@ describe("rotas sociais públicas", () => {
     expect(response.status).toBe(200);
     expect(html).toContain("<title>Palcos da Baixada — WeekendVibes</title>");
     expect(html).toContain('property="og:url" content="https://weekendvibes.example/"');
-    expect(html).toContain('property="og:image" content="https://preview-weekendvibes.example/og/palcos-da-baixada.png"');
+    expect(html).toContain('property="og:image" content="https://weekendvibes.example/og/palcos-da-baixada.png"');
     expect(html).toContain("casas de shows de Santos e Guarujá");
     expect(html).toContain('<noscript><main aria-label="Palcos da Baixada — WeekendVibes">');
   });

@@ -15,14 +15,14 @@ function homeMetadata(pathname: string): SocialMetadata {
   const path = pathname === "/palcos-da-baixada" ? "/palcos-da-baixada" : pathname;
   const title = pathname === "/agenda" ? "Agenda de eventos — WeekendVibes" : VENUES_TITLE;
   const description = pathname === "/agenda" ? "Encontre festas, shows e experiências em Santos e Guarujá neste fim de semana." : VENUES_DESCRIPTION;
-  return { title, description, canonicalUrl: `${origins.canonical}${path}`, imageUrl: `${origins.deployment}/og/palcos-da-baixada.png`, type: "website", bodyFallback: { heading: title, paragraphs: [description], href: "/agenda", linkLabel: "Ver a agenda de eventos" } };
+  return { title, description, canonicalUrl: `${origins.canonical}${path}`, imageUrl: `${origins.canonical}/og/palcos-da-baixada.png`, type: "website", bodyFallback: { heading: title, paragraphs: [description], href: "/agenda", linkLabel: "Ver a agenda de eventos" } };
 }
 type EventRoute = "slug" | "id";
 function eventMetadata(event: NonNullable<Awaited<ReturnType<typeof getEventBySlug>>>, route: EventRoute = "slug"): { metadata: SocialMetadata; card: SocialCardInput } {
   const origins = publicOrigins();
   const pathname = route === "id" ? `/evento/${event.id}` : `/eventos/${encodeURIComponent(event.slug)}`;
   const canonicalUrl = route === "id" ? `${origins.canonical}${pathname}` : buildEventCanonicalUrl(event, origins.canonical);
-  const imageUrl = `${origins.deployment}/og/event/${encodeURIComponent(event.slug)}.png`;
+  const imageUrl = `${origins.canonical}/og/event/${encodeURIComponent(event.slug)}.png`;
   const date = formatSocialEventDate(event.eventDate);
   const location = [event.locationName, event.city].filter(Boolean).join(", ");
   const description = formatSocialEventShareDescription(event.eventDate, event.locationName, event.city);
@@ -34,7 +34,7 @@ function venueMetadata(venue: NonNullable<Awaited<ReturnType<typeof getVenuePage
   const canonicalUrl = buildVenueCanonicalUrl(venue, origins.canonical);
   const count = venue.events.length;
   const description = `${venue.description} Confira ${count} ${count === 1 ? "próximo evento" : "próximos eventos"} e programe sua experiência na Baixada Santista.`.slice(0, 180);
-  return { title: `Agenda ${venue.canonicalName} (${venue.city}) • Próximos Eventos | WeekendVibes`, description, canonicalUrl, imageUrl: absolutePublicUrl(venue.imageUrl, origins.deployment), imageAlt: `Logo de ${venue.canonicalName}`, type: "website" as const, jsonLd: [buildVenueJsonLd(venue, venue.events, origins.canonical), buildVenueItemListJsonLd(venue.events, origins.canonical), buildVenueBreadcrumbJsonLd(venue, origins.canonical)], bodyFallback: { heading: venue.canonicalName, paragraphs: [description], href: "/agenda", linkLabel: "Voltar para a agenda" } };
+  return { title: `Agenda ${venue.canonicalName} (${venue.city}) • Próximos Eventos | WeekendVibes`, description, canonicalUrl, imageUrl: absolutePublicUrl(venue.imageUrl, origins.canonical), imageAlt: `Logo de ${venue.canonicalName}`, type: "website" as const, jsonLd: [buildVenueJsonLd(venue, venue.events, origins.canonical), buildVenueItemListJsonLd(venue.events, origins.canonical), buildVenueBreadcrumbJsonLd(venue, origins.canonical)], bodyFallback: { heading: venue.canonicalName, paragraphs: [description], href: "/agenda", linkLabel: "Voltar para a agenda" } };
 }
 function notFoundMetadata(): SocialMetadata {
   return { title: "Evento não encontrado — WeekendVibes", description: "Este evento não está disponível.", noIndex: true, bodyFallback: { heading: "Evento não encontrado", paragraphs: ["Este evento não está disponível no WeekendVibes."], href: "/agenda", linkLabel: "Voltar para a agenda" } };
