@@ -60,13 +60,20 @@ describe("Home pública simplificada", () => {
 
   it("exibe os filtros rápidos mobile-first da agenda pública", () => {
     const markup = renderToStaticMarkup(<Home />);
-    expect(markup).toContain('aria-label="Descobrir eventos"');
+    expect(markup).toContain('aria-label="Atalhos de descoberta"');
     expect(markup).toContain("Hoje");
-    expect(markup).toContain("Amanhã");
-    expect(markup).toContain("Sexta");
-    expect(markup).toContain("Domingo");
-    expect(markup).toContain("Próximos 7 dias");
+    expect(markup).toContain('href="/palcos-da-baixada"');
+    expect(markup).toContain('href="/agenda#filtros"');
+    expect((markup.match(/aria-label="Filtrar por dia"/g) ?? []).length).toBe(1);
     expect(markup).toContain("Blue Med Convention Center");
     expect(markup).toContain("Parque Valongo");
+  });
+
+  it("prioriza eventos de hoje e palcos antes da agenda principal", () => {
+    const markup = renderToStaticMarkup(<Home />);
+    expect(markup.indexOf('id="today-title"')).toBeGreaterThan(-1);
+    expect(markup.indexOf('id="venues-heading"')).toBeGreaterThan(-1);
+    expect(markup.indexOf('id="today-title"')).toBeLessThan(markup.indexOf('id="filtros"'));
+    expect(markup.indexOf('id="venues-heading"')).toBeLessThan(markup.indexOf('id="filtros"'));
   });
 });

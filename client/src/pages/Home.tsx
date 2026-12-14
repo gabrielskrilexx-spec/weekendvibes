@@ -155,8 +155,10 @@ export default function Home() {
               <div className="hidden items-center gap-2 text-xs font-bold uppercase tracking-wider text-zinc-700 sm:flex dark:text-zinc-400"><MapPin size={15} className="text-orange-300" /> Baixada Santista</div>
             </div>
           </div>
-          <nav aria-label="Descobrir eventos" className="-mx-1 mt-3 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none]">
-            {temporalFilters.map(filter => <div key={filter.value || "todos"} className="flex shrink-0 flex-col items-center"><button type="button" aria-pressed={filters.day === filter.value} onClick={() => updateFilter("day", filter.value)} className={`min-h-10 shrink-0 rounded-full border px-4 text-xs font-black transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-600 ${filters.day === filter.value ? "border-orange-600 bg-orange-600 text-zinc-950 shadow-[0_8px_22px_-12px_rgba(234,88,12,.8)] hover:border-orange-700 hover:bg-orange-700 hover:text-white" : "border-zinc-200 bg-zinc-100/80 text-zinc-600 hover:border-orange-600/50 dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-300"}`}>{filter.label}</button><span aria-hidden="true" className={`mt-1 h-0.5 w-7 rounded-full ${filters.day === filter.value ? "bg-[#EA580C]" : "bg-transparent"}`} /></div>)}
+          <nav aria-label="Atalhos de descoberta" className="-mx-1 mt-3 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none]">
+            <Link href="/?day=hoje#filtros" className="min-h-10 shrink-0 rounded-full border border-zinc-200 bg-zinc-100/80 px-4 py-2.5 text-xs font-black text-zinc-600 transition hover:border-orange-600/50 dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-300">Hoje</Link>
+            <Link href="/palcos-da-baixada" className="min-h-10 shrink-0 rounded-full border border-zinc-200 bg-zinc-100/80 px-4 py-2.5 text-xs font-black text-zinc-600 transition hover:border-orange-600/50 dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-300">Palcos</Link>
+            <Link href="/agenda#filtros" className="min-h-10 shrink-0 rounded-full border border-zinc-200 bg-zinc-100/80 px-4 py-2.5 text-xs font-black text-zinc-600 transition hover:border-orange-600/50 dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-300">Agenda</Link>
           </nav>
         </div>
       </header>
@@ -169,6 +171,9 @@ export default function Home() {
           <p className="mt-5 max-w-xl text-base leading-relaxed text-zinc-600 dark:text-zinc-400">Shows, baladas e música para viver Santos e Guarujá do jeito que o seu fim de semana merece.</p>
         </div>
       </section>
+
+      <TodayEvents />
+      <VenueSpotlight selectedVenue={filters.venue} onSelect={venue => updateFilter("venue", venue)} events={events} dynamicVenues={activeVenues} />
 
       <section id="filtros" aria-labelledby="filtros-heading" className="mx-auto max-w-7xl scroll-mt-24 px-4 pt-8 sm:px-6">
         <div className="mb-5 flex items-end justify-between gap-3"><div><p className="text-xs font-black uppercase tracking-[0.2em] text-[#EA580C]">Encontre seu rolê</p><h2 id="filtros-heading" className="mt-1 text-3xl font-black tracking-tight text-zinc-900 dark:text-white">Escolha a vibe</h2></div>{activeFilterCount > 0 && <button type="button" onClick={clearFilters} className="min-h-10 shrink-0 rounded-full border border-orange-300/40 px-4 text-xs font-black text-orange-700 transition hover:bg-orange-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-600 dark:text-orange-200 dark:hover:bg-orange-300/10">Limpar filtros</button>}</div>
@@ -185,8 +190,6 @@ export default function Home() {
         {hasResolvedEvents && !eventsQuery.isError && events.length > 0 && <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">{events.map(event => <EventCard key={event.id} event={event} />)}</div>}
       </section>
 
-      <TodayEvents />
-      <VenueSpotlight selectedVenue={filters.venue} onSelect={venue => updateFilter("venue", venue)} events={events} dynamicVenues={activeVenues} />
       <SiteFooter />
       <MobileBottomNav onFilters={scrollToFilters} />
     </main>
