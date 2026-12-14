@@ -62,9 +62,10 @@ describe("Home pública simplificada", () => {
     const markup = renderToStaticMarkup(<Home />);
     expect(markup).toContain('aria-label="Descobrir eventos"');
     expect(markup).toContain("Hoje");
-    expect(markup).toContain("Fim de semana");
-    expect(markup).toContain("Santos");
-    expect(markup).toContain("Guarujá");
+    expect(markup).toContain("Amanhã");
+    expect(markup).toContain("Sexta");
+    expect(markup).toContain("Domingo");
+    expect(markup).toContain("Próximos 7 dias");
     expect(markup).toContain("Blue Med Convention Center");
     expect(markup).toContain("Parque Valongo");
   });

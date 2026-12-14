@@ -1,4 +1,5 @@
 import type { NextFunction, Request, RequestHandler, Response } from "express";
+import { randomBytes } from "node:crypto";
 import { claimRateLimitRequest } from "../db";
 import { isAllowedConfiguredOrigin, resolvePublicOrigins } from "../public-origin";
 
@@ -138,18 +139,21 @@ export function applySecurityHeaders(req: Request, res: Response): void {
   const analyticsOrigin = getOrigin(process.env.VITE_ANALYTICS_ENDPOINT);
   const mapsProxyOrigin = getOrigin(process.env.VITE_FRONTEND_FORGE_API_URL);
   const connectSources = ["'self'", "https://maps.googleapis.com", "https://maps.gstatic.com"];
-  const imageSources = ["'self'", "data:", "blob:", "https://*.cdninstagram.com", "https://*.fbcdn.net", "https://images.unsplash.com", "https://santosconventioncenter.com.br", "https://turismosantos.com.br"];
+  const imageSources = ["'self'", "data:", "blob:", "https://*.cdninstagram.com", "https://*.fbcdn.net", "https://images.unsplash.com", "https://santosconventioncenter.com.br", "https://turismosantos.com.br", "https://cdn.articket.com.br", "https://kraken.ingresse.com", "https://images.sympla.com.br", "https://gandaya-prod.s3.us-east-2.amazonaws.com", "https://images.ticket360.com.br", "https://a.tile.openstreetmap.org", "https://b.tile.openstreetmap.org", "https://c.tile.openstreetmap.org"];
   if (analyticsOrigin) connectSources.push(analyticsOrigin);
   if (mapsProxyOrigin) connectSources.push(mapsProxyOrigin);
   for (const origin of getConfiguredOrigins(process.env.CSP_IMAGE_ORIGINS)) imageSources.push(origin);
 
+  const cspNonce = randomBytes(16).toString("base64");
+  if (!res.locals) res.locals = {};
+  res.locals.cspNonce = cspNonce;
   const policy = [
     "default-src 'self'",
     "base-uri 'self'",
     "object-src 'none'",
     "frame-ancestors 'none'",
     "form-action 'self'",
-    `script-src 'self' blob: https://maps.googleapis.com https://maps.gstatic.com${mapsProxyOrigin ? ` ${mapsProxyOrigin}` : ""}`,
+    `script-src 'self' 'nonce-${cspNonce}' blob: https://maps.googleapis.com https://maps.gstatic.com${mapsProxyOrigin ? ` ${mapsProxyOrigin}` : ""}`,
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com data:",
     `img-src ${imageSources.join(" ")}`,

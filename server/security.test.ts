@@ -110,6 +110,10 @@ describe("security boundaries", () => {
     expect(response.headers["X-Content-Type-Options"]).toBe("nosniff");
     expect(response.headers["X-Frame-Options"]).toBe("DENY");
     expect(response.headers["Content-Security-Policy-Report-Only"]).toContain("frame-ancestors 'none'");
+    expect(response.headers["Content-Security-Policy-Report-Only"]).toContain("https://cdn.articket.com.br");
+    expect(response.headers["Content-Security-Policy-Report-Only"]).toContain("https://a.tile.openstreetmap.org");
+    expect(response.headers["Content-Security-Policy-Report-Only"]).toMatch(/script-src[^;]*'nonce-[^']+'/);
+    expect(response.headers["Content-Security-Policy-Report-Only"]).not.toContain("script-src 'unsafe-inline'");
     expect(redactError(new Error("password=secret token=abc"))).toEqual({ name: "Error", code: "internal_error" });
   });
 

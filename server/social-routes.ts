@@ -2,7 +2,7 @@ import fs from "node:fs";
 import type { Express, NextFunction, Request, Response } from "express";
 import { getEventById, getEventBySlug, listPublicEventsForSitemap, getVenuePageData, listIndexableVenueCatalogForTest } from "./db";
 import { buildBreadcrumbJsonLd, buildEventCanonicalUrl, buildEventJsonLd, buildSitemapXml, buildVenueBreadcrumbJsonLd, buildVenueCanonicalUrl, buildVenueItemListJsonLd, buildVenueJsonLd, DEFAULT_PUBLIC_ORIGIN, absolutePublicUrl } from "./seo";
-import { escapeHtml, formatSocialEventDate, injectSocialMetadata, renderSocialCardPng, resolvePublicOrigins, type SocialCardInput, type SocialMetadata } from "./social-meta";
+import { escapeHtml, formatSocialEventDate, formatSocialEventShareDescription, injectSocialMetadata, renderSocialCardPng, resolvePublicOrigins, type SocialCardInput, type SocialMetadata } from "./social-meta";
 
 const VENUES_TITLE = "Palcos da Baixada — WeekendVibes";
 const VENUES_DESCRIPTION = "Explore os espaços e casas de shows de Santos e Guarujá. Descubra seu próximo rolê na Baixada Santista com o WeekendVibes.";
@@ -25,7 +25,7 @@ function eventMetadata(event: NonNullable<Awaited<ReturnType<typeof getEventBySl
   const imageUrl = `${origins.deployment}/og/event/${encodeURIComponent(event.slug)}.png`;
   const date = formatSocialEventDate(event.eventDate);
   const location = [event.locationName, event.city].filter(Boolean).join(", ");
-  const description = [event.description?.trim(), location, date].filter(Boolean).join(" · ").slice(0, 180);
+  const description = formatSocialEventShareDescription(event.eventDate, event.locationName, event.city);
   const jsonLd = [buildEventJsonLd(event, origins.canonical, canonicalUrl), buildBreadcrumbJsonLd(event, origins.canonical, canonicalUrl)];
   return { metadata: { title: `${event.title} • ${event.locationName}, ${event.city} | WeekendVibes`, description, canonicalUrl, imageUrl, imageAlt: `Flyer do evento ${event.title} em ${event.locationName}`, type: "event", jsonLd, bodyFallback: { heading: event.title, paragraphs: [event.description?.trim() || "Uma experiência especial na Baixada Santista.", `${location}${date ? ` · ${date}` : ""}`], href: "/agenda", linkLabel: "Explorar mais eventos" } }, card: { title: event.title, description: event.description?.trim() || "Festas, shows e experiências na Baixada Santista.", location, date, kind: "event" } };
 }
@@ -39,7 +39,7 @@ function venueMetadata(venue: NonNullable<Awaited<ReturnType<typeof getVenuePage
 function notFoundMetadata(): SocialMetadata {
   return { title: "Evento não encontrado — WeekendVibes", description: "Este evento não está disponível.", noIndex: true, bodyFallback: { heading: "Evento não encontrado", paragraphs: ["Este evento não está disponível no WeekendVibes."], href: "/agenda", linkLabel: "Voltar para a agenda" } };
 }
-function sendHtml(res: Response, template: string, metadata: SocialMetadata, status = 200) { res.status(status).type("html").send(injectSocialMetadata(template, metadata)); }
+function sendHtml(res: Response, template: string, metadata: SocialMetadata, status = 200) { res.status(status).type("html").send(injectSocialMetadata(template, metadata, res.locals.cspNonce)); }
 function loadTemplate(indexHtmlPath: string) { try { return fs.readFileSync(indexHtmlPath, "utf8"); } catch { return undefined; } }
 function sendPng(res: Response, card: SocialCardInput) { const png = renderSocialCardPng(card); res.status(200).type("png").set("Cache-Control", "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800").set("X-Content-Type-Options", "nosniff").send(png); }
 

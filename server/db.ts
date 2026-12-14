@@ -1623,13 +1623,14 @@ export async function listEvents(filters: { failIfUnavailable?: boolean; day?: s
   if (filters.neighborhood?.trim()) { conditions.push(like(events.neighborhood, `%${filters.neighborhood.trim()}%`)); }
   if (filters.minPriceCents !== undefined) conditions.push(sql`${events.priceCents} >= ${filters.minPriceCents}`);
   if (filters.maxPriceCents !== undefined) conditions.push(sql`${events.priceCents} <= ${filters.maxPriceCents}`);
-  if (filters.date) conditions.push(sql`${events.eventDate}::date = ${filters.date}`);
-  if (filters.startDate) conditions.push(sql`${events.eventDate}::date >= ${filters.startDate}`);
-  if (filters.endDate) conditions.push(sql`${events.eventDate}::date <= ${filters.endDate}`);
-  if (filters.timeFrom) conditions.push(sql`${events.eventDate}::time >= ${`${filters.timeFrom}:00`}`);
-  if (filters.timeTo) conditions.push(sql`${events.eventDate}::time <= ${`${filters.timeTo}:59`}`);
-  if (filters.day === "sexta") conditions.push(sql`EXTRACT(ISODOW FROM ${events.eventDate}) = 5`);
-  if (filters.day === "sabado") conditions.push(sql`EXTRACT(ISODOW FROM ${events.eventDate}) = 6`);
+  const eventDateSaoPaulo = sql`(${events.eventDate} AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')`;
+  if (filters.date) conditions.push(sql`${eventDateSaoPaulo}::date = ${filters.date}`);
+  if (filters.startDate) conditions.push(sql`${eventDateSaoPaulo}::date >= ${filters.startDate}`);
+  if (filters.endDate) conditions.push(sql`${eventDateSaoPaulo}::date <= ${filters.endDate}`);
+  if (filters.timeFrom) conditions.push(sql`${eventDateSaoPaulo}::time >= ${`${filters.timeFrom}:00`}`);
+  if (filters.timeTo) conditions.push(sql`${eventDateSaoPaulo}::time <= ${`${filters.timeTo}:59`}`);
+  if (filters.day === "sexta") conditions.push(sql`EXTRACT(ISODOW FROM ${eventDateSaoPaulo}) = 5`);
+  if (filters.day === "sabado") conditions.push(sql`EXTRACT(ISODOW FROM ${eventDateSaoPaulo}) = 6`);
   const page = Math.max(filters.page ?? 1, 1);
   const size = Math.min(Math.max(filters.size ?? 24, 1), 100);
   return db.select().from(events).where(and(...conditions)).orderBy(asc(events.eventDate)).limit(size).offset((page - 1) * size);

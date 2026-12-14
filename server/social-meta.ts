@@ -91,7 +91,7 @@ export function renderSocialCardPng(input: SocialCardInput) {
   return Buffer.from(new Resvg(svg, { fitTo: { mode: "width", value: 1200 } }).render().asPng());
 }
 
-export function injectSocialMetadata(html: string, metadata: SocialMetadata) {
+export function injectSocialMetadata(html: string, metadata: SocialMetadata, cspNonce?: string) {
   const tagsToReplace = /<(?:title\b[^>]*>[\s\S]*?<\/title\s*>|meta\b[^>]*(?:name|property)\s*=\s*["'](?:description|robots|og:[^"']+|twitter:[^"']+)["'][^>]*>|link\b[^>]*rel\s*=\s*["']canonical["'][^>]*>)/gi;
   const cleaned = html.replace(tagsToReplace, "");
   const tags = [
@@ -108,7 +108,7 @@ export function injectSocialMetadata(html: string, metadata: SocialMetadata) {
     `<meta name="twitter:description" content="${escapeHtml(metadata.description)}">`,
     ...(metadata.imageUrl ? [`<meta name="twitter:image" content="${escapeHtml(metadata.imageUrl)}">`] : []),
     ...(metadata.noIndex ? [`<meta name="robots" content="noindex, follow">`] : []),
-    ...(metadata.jsonLd ?? []).map(value => `<script type="application/ld+json">${JSON.stringify(value).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026")}</script>`),
+    ...(metadata.jsonLd ?? []).map(value => `<script type="application/ld+json"${cspNonce ? ` nonce="${escapeHtml(cspNonce)}"` : ""}>${JSON.stringify(value).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026")}</script>`),
   ].join("\n    ");
   const withHead = cleaned.replace(/<\/head\s*>/i, `    ${tags}\n  </head>`);
   if (!metadata.bodyFallback) return withHead;

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 
 const CONSENT_KEY = "weekendvibes-cookie-consent";
 const ANALYTICS_ENDPOINT = import.meta.env.VITE_ANALYTICS_ENDPOINT as string | undefined;
@@ -16,6 +16,7 @@ function loadAnalytics() {
 
 export default function CookieConsent() {
   const [visible, setVisible] = useState(true);
+  const essentialButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     try {
@@ -26,6 +27,10 @@ export default function CookieConsent() {
       setVisible(true);
     }
   }, []);
+
+  useEffect(() => {
+    if (visible) requestAnimationFrame(() => essentialButtonRef.current?.focus());
+  }, [visible]);
 
   const choose = (value: "accepted" | "rejected") => {
     try {
@@ -41,19 +46,20 @@ export default function CookieConsent() {
 
   return (
     <aside
-      className="fixed inset-x-4 bottom-4 z-50 mx-auto max-w-xl rounded-2xl border border-border bg-card p-4 text-card-foreground shadow-2xl"
+      className="fixed inset-x-3 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-xl rounded-2xl border border-border bg-card p-3 text-card-foreground shadow-2xl sm:inset-x-4 sm:bottom-4 sm:p-4"
       role="dialog"
+      aria-modal="true"
       aria-label="Preferências de cookies"
       aria-describedby="cookie-consent-description"
     >
-      <p id="cookie-consent-description" className="text-sm leading-6">
+      <p id="cookie-consent-description" className="text-xs leading-5 sm:text-sm sm:leading-6">
         Usamos apenas cookies essenciais para login e funcionamento. Com sua autorização, ativamos métricas anônimas de uso para melhorar o WeekendVibes.
       </p>
-      <div className="mt-3 flex flex-wrap justify-end gap-2">
-        <button type="button" onClick={() => choose("rejected")} className="rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted">
+      <div className="mt-2 flex flex-wrap justify-end gap-2 sm:mt-3">
+        <button ref={essentialButtonRef} type="button" onClick={() => choose("rejected")} className="min-h-10 rounded-lg border border-border px-3 py-2 text-xs font-semibold hover:bg-muted sm:text-sm">
           Apenas essenciais
         </button>
-        <button type="button" onClick={() => choose("accepted")} className="rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground hover:opacity-90">
+        <button type="button" onClick={() => choose("accepted")} className="min-h-10 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground hover:opacity-90 sm:text-sm">
           Aceitar métricas
         </button>
       </div>

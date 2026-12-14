@@ -33,7 +33,7 @@ describe("rotas sociais públicas", () => {
     fs.writeFileSync(indexPath, "<!doctype html><html><head><title>Old</title></head><body><div id=\"root\"></div></body></html>");
     vi.mocked(getEventBySlug).mockResolvedValue(eventFixture);
     vi.mocked(getEventById).mockResolvedValue(eventFixture);
-    vi.mocked(listPublicEventsForSitemap).mockResolvedValue([{ id: 41, slug: "festa-teste", eventDate: new Date("2026-12-12T23:00:00.000Z"), updatedAt: new Date("2026-11-20T12:00:00.000Z") }]);
+    vi.mocked(listPublicEventsForSitemap).mockResolvedValue([{ id: 41, slug: "festa-teste", eventDate: new Date("2027-01-02T23:00:00.000Z"), updatedAt: new Date("2026-11-20T12:00:00.000Z") }]);
     const app = express();
     registerSocialRoutes(app, indexPath);
     server = createServer(app);
