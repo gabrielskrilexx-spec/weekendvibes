@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { discoverCandidatePages, limitDryRunCandidateUrls, runIngestionPipeline } from "./ingestion";
+import { discoverCandidatePages, getPublicEnrichmentConcurrency, limitDryRunCandidateUrls, runIngestionPipeline } from "./ingestion";
 import { allowSourceAttempt } from "./circuit-breaker";
 
 const mocks = vi.hoisted(() => ({
@@ -33,6 +33,11 @@ describe("public ingestion dry-run", () => {
     expect(result.sampling).toEqual({ sourceKey: "public:zig", limit: 12, discovered: 87, inspected: 12 });
   });
 
+  it("mantém no máximo três requisições simultâneas no enriquecimento da Zig", () => {
+    expect(getPublicEnrichmentConcurrency(["https://zig.tickets/eventos/funk-santos"])).toBe(3);
+    expect(getPublicEnrichmentConcurrency(["https://source.example/events"])).toBe(4);
+  });
+
   it("não busca o HTML completo do catálogo Zig durante a descoberta do Dry-run", async () => {
     process.env.INGESTION_FOCUS_URLS = "https://zig.tickets/pt-BR";
     const requestedUrls: string[] = [];
@@ -42,6 +47,22 @@ describe("public ingestion dry-run", () => {
     }));
 
     const result = await discoverCandidatePages({ dryRun: true, sourceKey: "public:zig" });
+
+    expect(result.urls).toContain("https://zig.tickets/eventos/funk-santos");
+    expect(requestedUrls).toHaveLength(1);
+    expect(requestedUrls[0]).toContain("m.zig.tickets/api/public/v1/events?");
+    expect(requestedUrls[0]).not.toContain("zig.tickets/pt-BR");
+  });
+
+  it("não busca o HTML do catálogo Zig também na descoberta real", async () => {
+    process.env.INGESTION_FOCUS_URLS = "https://zig.tickets/pt-BR";
+    const requestedUrls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
+      requestedUrls.push(String(input));
+      return { ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }), text: async () => JSON.stringify({ data: [{ slug: "funk-santos", url: "https://zig.tickets/eventos/funk-santos", city: "Santos", starts_at: "2030-12-01T22:00:00-03:00" }] }) };
+    }));
+
+    const result = await discoverCandidatePages({ sourceKey: "public:zig" });
 
     expect(result.urls).toContain("https://zig.tickets/eventos/funk-santos");
     expect(requestedUrls).toHaveLength(1);

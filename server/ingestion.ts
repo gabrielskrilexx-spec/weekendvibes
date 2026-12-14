@@ -696,26 +696,31 @@ export function extractZigApiEventUrls(payload: unknown) {
 }
 
 /** Removes only events that listing metadata proves are outside the contract. */
-export function filterZigRegionalApiEvents(payload: unknown, now = new Date()) {
+export function filterZigRegionalApiEvents(payload: unknown, now = new Date(), allowedLocationTerms: string[] = []) {
   const root = asRecord(payload);
   const events = Array.isArray(root.data) ? root.data : Array.isArray(payload) ? payload : [];
   const urls: string[] = [];
   let filtered = 0;
+  const normalizedAllowedLocationTerms = allowedLocationTerms.map(normalizeText).filter(Boolean);
   for (const item of events) {
     const event = asRecord(item);
     const location = asRecord(event.location);
     const title = firstText(event.name, event.title);
     const description = stripHtml(firstText(event.description, event.summary));
     const city = firstText(location.city, location.addressLocality, event.city);
+    const locationName = firstText(location.name, event.locationName, event.venueName);
     const address = firstText(location.formatted_address, event.address);
-    const searchable = `${title} ${description} ${address} ${city}`;
+    const searchable = `${title} ${description} ${locationName} ${address} ${city}`;
     const hasKnownCity = city.trim().length > 0;
     const regionalCity = /santos|guaruj[aá]/i.test(normalizeText(`${city} ${address}`));
     const eventDate = firstText(event.starts_at, event.startsAt, event.startDate, event.eventDate);
     const parsedDate = eventDate ? parseEventDateValue(eventDate)?.value : undefined;
     const isPast = parsedDate ? new Date(parsedDate).getTime() < now.getTime() : false;
     const hasExplicitNonEligibleGenre = /samba|pagode|sertanej|rock|mpb|teatro|com[eé]dia|exposi[cç][aã]o|gastronom/i.test(normalizeText(searchable));
-    if ((hasKnownCity && !regionalCity) || isPast || hasExplicitNonEligibleGenre) {
+    const hasExplicitBlockedVenue = /amazonense|klubinho|unidos\s+do\s+morro|unidos\s+dos\s+morros/i.test(normalizeText(searchable));
+    const hasExplicitVenue = Boolean(locationName || address);
+    const matchesAllowedLocationOrBrand = !hasExplicitVenue || normalizedAllowedLocationTerms.length === 0 || normalizedAllowedLocationTerms.some(term => normalizeText(searchable).includes(term));
+    if ((hasKnownCity && !regionalCity) || isPast || hasExplicitNonEligibleGenre || hasExplicitBlockedVenue || !matchesAllowedLocationOrBrand) {
       filtered += 1;
       continue;
     }
@@ -1729,6 +1734,10 @@ export async function fetchMrIngressosWithRetry(url: string, init: RequestInit, 
 }
 const MR_INGRESSOS_FETCH_TIMEOUT_MS = 20_000;
 const PUBLIC_FETCH_CONCURRENCY = 4;
+
+export function getPublicEnrichmentConcurrency(urls: string[]) {
+  return urls.some(url => publicSourceKey(url) === "public:zig") ? Math.min(3, PUBLIC_FETCH_CONCURRENCY) : PUBLIC_FETCH_CONCURRENCY;
+}
 export const DRY_RUN_PUBLIC_ITEM_LIMITS = { "public:zig": 12 } as const;
 
 export type DryRunSamplingSummary = {
@@ -1815,7 +1824,7 @@ async function fetchZigEventApi(url: string, options: { signal?: AbortSignal } =
 
 export const ZIG_DRY_RUN_DISCOVERY_LIMIT = 12;
 
-export async function fetchZigRegionalEventLinks(city: "Santos" | "Guarujá", options: { dryRun?: boolean; signal?: AbortSignal } = {}) {
+export async function fetchZigRegionalEventLinks(city: "Santos" | "Guarujá", options: { dryRun?: boolean; signal?: AbortSignal; allowedLocationTerms?: string[] } = {}) {
   const perPage = options.dryRun ? ZIG_DRY_RUN_DISCOVERY_LIMIT : 50;
   const query = new URLSearchParams({ city, state: "SP", page: "1", per_page: String(perPage) });
   try {
@@ -1823,7 +1832,7 @@ export async function fetchZigRegionalEventLinks(city: "Santos" | "Guarujá", op
     const body = await readExternalBody(response);
     const payload = JSON.parse(body) as unknown;
     const allDiscoveredUrls = extractZigApiEventUrls(payload);
-    const filtered = filterZigRegionalApiEvents(payload);
+    const filtered = filterZigRegionalApiEvents(payload, new Date(), options.allowedLocationTerms);
     const discoveredUrls = filtered.urls.length > 0 || filtered.filtered > 0 ? filtered.urls : allDiscoveredUrls;
     return { payload, urls: discoveredUrls.slice(0, perPage), ...(options.dryRun ? { dryRunSampling: { limit: perPage, discovered: allDiscoveredUrls.length, inspected: Math.min(perPage, discoveredUrls.length) } } : {}) };
   } catch {
@@ -2072,7 +2081,7 @@ async function fetchPublicCatalogWithFallback(url: string, requestInit: RequestI
   }
 }
 
-export async function discoverCandidatePages(options: IngestionPipelineOptions = {}, activeAliases: string[] = []) {
+export async function discoverCandidatePages(options: IngestionPipelineOptions = {}, activeAliases: string[] = [], activeBrands: Array<{ name?: string; matchTerms?: string[] }> = []) {
   const requestedSourceUrls = options.sourceUrls?.map(sanitizePublicSourceUrl);
   const configuredBases = filterExplicitPublicSourceUrls(await getEnabledConfiguredSourceUrls(), requestedSourceUrls);
   const forcedApifyBases = options.exploratoryApify ? getExploratoryApifyCatalogUrls() : [];
@@ -2091,7 +2100,7 @@ export async function discoverCandidatePages(options: IngestionPipelineOptions =
   const regionalArticketCandidates = filterArticketRegionalCandidates(directArticketCandidates, activeAliases);
   let gandayaRegionalFiltered = 0;
   const zigCatalogs = bases.filter(url => publicSourceKey(url) === "public:zig" && isPublicCatalogUrl(url));
-  const crawlBases = bases.filter(url => !isIngresseCatalogRootUrl(url) && !isArticketEventUrl(url) && !(options.exploratoryApify && isGandayaRootUrl(url)) && !(options.dryRun && publicSourceKey(url) === "public:zig" && isPublicCatalogUrl(url))).sort((left, right) => {
+  const crawlBases = bases.filter(url => !isIngresseCatalogRootUrl(url) && !isArticketEventUrl(url) && !(options.exploratoryApify && isGandayaRootUrl(url)) && !(publicSourceKey(url) === "public:zig" && isPublicCatalogUrl(url))).sort((left, right) => {
     const leftIsSympla = publicSourceKey(left) === "public:sympla" ? 0 : 1;
     const rightIsSympla = publicSourceKey(right) === "public:sympla" ? 0 : 1;
     return leftIsSympla - rightIsSympla;
@@ -2119,7 +2128,8 @@ export async function discoverCandidatePages(options: IngestionPipelineOptions =
     gandayaRegionalFiltered += gandayaListing.regionalFiltered;
     for (const link of gandayaListing.urls) discovered.add(link);
   }
-  const zigRegionalPages = await fetchWithConcurrency(Array.from(new Set(zigCatalogs.map(url => /guaruja/i.test(url) ? "Guarujá" : "Santos" as const))), city => fetchZigRegionalEventLinks(city, options), Math.min(2, PUBLIC_FETCH_CONCURRENCY));
+  const zigAllowedLocationTerms = [...activeAliases, ...activeBrands.flatMap(brand => [brand.name, ...(brand.matchTerms ?? [])])].filter((term): term is string => Boolean(term));
+  const zigRegionalPages = await fetchWithConcurrency(Array.from(new Set(zigCatalogs.map(url => /guaruja/i.test(url) ? "Guarujá" : "Santos" as const))), city => fetchZigRegionalEventLinks(city, { ...options, allowedLocationTerms: zigAllowedLocationTerms }), Math.min(2, PUBLIC_FETCH_CONCURRENCY));
   const zigDryRunSampling = options.dryRun
     ? zigRegionalPages.reduce<{ limit: number; discovered: number; inspected: number } | undefined>((summary, result) => {
       if (result.status !== "fulfilled" || !result.value.dryRunSampling) return summary;
@@ -2367,13 +2377,13 @@ export async function runIngestionPipeline(options: IngestionPipelineOptions = {
     if (sourceKey === "public:gandaya") return isGandayaRegionalCandidate({ text: value });
     return matchesPublicTarget(value, sourceKey, activeAliases, activeBrands);
   };
-  const discovery = await discoverCandidatePages(options, activeAliases);
+  const discovery = await discoverCandidatePages(options, activeAliases, activeBrands);
   const discoveredCandidateCount = discovery.urls.length;
   const candidateSelection = dryRun ? limitDryRunCandidateUrls(options.sourceKey ?? "", discovery.urls) : { urls: discovery.urls };
   const candidateUrls = candidateSelection.urls;
   const dryRunSampling = candidateSelection.sampling ?? discovery.zigDryRunSampling;
   if (candidateUrls.length === 0) return { imported: 0, persisted: 0, dryRun, dryRunAcceptedEvents: 0, read: 0, filtered: 0, duplicates: 0, missingCoordinates: 0, outOfBoundsCoordinates: 0, skipped: true, reason: "Nenhuma fonte de ingestão configurada", sourceReports: [] as IngestionSourceReport[], articketRegionalFiltered: discovery.articketRegionalFiltered };
-  const pages = await fetchWithConcurrency(candidateUrls, url => guardedFetchPublicPage(url, options), PUBLIC_FETCH_CONCURRENCY);
+  const pages = await fetchWithConcurrency(candidateUrls, url => guardedFetchPublicPage(url, options), getPublicEnrichmentConcurrency(candidateUrls));
   const fulfilledPages = pages
     .filter((result): result is PromiseFulfilledResult<PublicPage> => result.status === "fulfilled")
     .map(result => result.value);

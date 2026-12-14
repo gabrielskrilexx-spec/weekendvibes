@@ -133,6 +133,17 @@ describe("Zig Tickets adapter", () => {
     expect(result.filtered).toBe(3);
   });
 
+  it("filtra venue bloqueada e venue não autorizada quando a listagem já informa o local", () => {
+    const result = filterZigRegionalApiEvents({ data: [
+      { slug: "curvao", url: "https://zig.tickets/eventos/curvao", title: "Baile eletrônico", city: "Guarujá", starts_at: "2030-12-01T22:00:00-03:00", location: { name: "Curvão Surf House", city: "Guarujá" } },
+      { slug: "amazonense", url: "https://zig.tickets/eventos/amazonense", title: "Baile funk", city: "Guarujá", starts_at: "2030-12-01T22:00:00-03:00", location: { name: "Amazonense", city: "Guarujá" } },
+      { slug: "fora", url: "https://zig.tickets/eventos/fora", title: "Baile funk", city: "Santos", starts_at: "2030-12-01T22:00:00-03:00", location: { name: "Casa não cadastrada", city: "Santos" } },
+    ] }, new Date("2026-11-30T00:00:00Z"), ["Curvão Surf House"]);
+
+    expect(result.urls).toEqual(["https://zig.tickets/eventos/curvao"]);
+    expect(result.filtered).toBe(2);
+  });
+
   it("infere Osuco pelo conteúdo quando o JSON-LD não informa venue", () => {
     const html = `<script type="application/ld+json">${JSON.stringify({ name: "Osuco Gold Edition", startDate: "2030-10-16T22:00:00-03:00", location: { address: { addressLocality: "Santos" } }, offers: { price: "80.00" } })}</script>`;
     expect(parseZigEventMetadata(html, "https://zig.tickets/eventos/osuco-gold-edition")).toMatchObject({ locationName: "Osuco", city: "Santos" });
