@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { discoverArticketEventLinks, filterDisabledPublicSourceUrls, getConfiguredSourceUrls, isIngresseCatalogRootUrl, isIngresseEventUrl, parseIngresseEventPayload } from "./ingestion";
+import { discoverArticketEventLinks, filterDisabledPublicSourceUrls, getConfiguredSourceUrls, isIngresseCatalogRootUrl, isIngresseEventUrl, parseIngresseEventPayload, preFilterIngresseCandidate } from "./ingestion";
 
 describe("ingestion source configuration", () => {
   it("excludes URLs whose persisted public source is disabled", () => {
@@ -62,6 +62,19 @@ describe("public event discovery", () => {
   it("não trata checkout cart.ingresse.com como página de evento", () => {
     expect(isIngresseEventUrl("https://cart.ingresse.com/0d06f793-7eed-4f2e-973f-2e77a2e3e6dd/tickets?coupon=ISAVIEIRA")).toBe(false);
     expect(isIngresseEventUrl("https://www.ingresse.com/laroc-guaruja-apresenta-reveillon-2027-feat-mau-p/")).toBe(true);
+  });
+
+  it.each([
+    ["amazonense", "blockedVenue"],
+    ["klubinho", "blockedVenue"],
+    ["unidos-do-morro", "blockedVenue"],
+  ] as const)("bloqueia %s antes da consulta ao detalhe JSON", (slug, reason) => {
+    expect(preFilterIngresseCandidate(`https://www.ingresse.com/${slug}-funk-santos/`)).toEqual({ accepted: false, reason });
+  });
+
+  it("rejeita evidência explícita de região ou gênero fora do escopo, mas mantém candidato desconhecido", () => {
+    expect(preFilterIngresseCandidate("https://www.ingresse.com/show-sertanejo-campinas/").accepted).toBe(false);
+    expect(preFilterIngresseCandidate("https://www.ingresse.com/evento-funk-em-local-novo/")).toEqual({ accepted: true });
   });
 
   it("usa dates, venue.address e banner quando sessions/place não estão no nível esperado", () => {
@@ -132,6 +145,18 @@ describe("public event discovery", () => {
     expect(page.fetchFailure).toMatchObject({ status: 503 });
     expect(page.structured).toMatchObject({ title: "Réveillon 2027", locationName: "Laroc Club Guarujá", latitude: "-23.89409", longitude: "-46.18753" });
     expect(cacheStore.read).toHaveBeenCalledWith(cache.cacheKey);
+    vi.unstubAllGlobals();
+  });
+
+  it.each([403, 404, 429])("não faz retry nem usa cache para HTTP %s do detalhe Ingresse", async status => {
+    const { fetchIngresseEventApi } = await import("./ingestion");
+    const url = "https://www.ingresse.com/evento-funk-santos/";
+    const cacheStore = { read: vi.fn().mockResolvedValue({ payload: JSON.stringify({ title: "obsoleto" }) }), write: vi.fn() };
+    const fetchMock = vi.fn().mockResolvedValue(new Response("bloqueado", { status }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(fetchIngresseEventApi(url, cacheStore)).rejects.toThrow();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(cacheStore.read).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
 

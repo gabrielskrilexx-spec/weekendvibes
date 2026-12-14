@@ -1253,7 +1253,7 @@ async function fetchPublicAdapterJson<T>(input: string, init: RequestInit = {}, 
   const maxAttempts = Math.min(PUBLIC_ADAPTER_MAX_ATTEMPTS, Math.max(1, Math.trunc(attempts)));
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     try {
-      const response = await fetchExternal(input, init, timeoutMs, false, externalSignal);
+      const response = await fetchExternal(input, init, timeoutMs, false, externalSignal, { retryOnRateLimit: !/api-site\.ingresse\.com/i.test(input) });
       if (!response.ok) throw createFetchError(`Fonte pública respondeu ${response.status}`, response.status);
       return JSON.parse(await readExternalBody(response)) as T;
     } catch (error) {
@@ -1492,6 +1492,36 @@ export function isIngresseCatalogRootUrl(url: string) {
   }
 }
 
+export type IngresseCandidatePreFilterReason = "blockedVenue" | "outsideRegion" | "incompatibleGenre";
+
+export type IngresseCandidatePreFilterResult = {
+  accepted: boolean;
+  reason?: IngresseCandidatePreFilterReason;
+};
+
+/** Applies only to evidence already present in the discovered URL/slug. */
+export function preFilterIngresseCandidate(url: string, activeAliases: string[] = [], activeBrands: Array<{ name?: string; matchTerms?: string[] }> = []): IngresseCandidatePreFilterResult {
+  let searchable = url;
+  try {
+    const parsed = new URL(url);
+    searchable = `${decodeURIComponent(parsed.pathname)} ${parsed.search}`;
+  } catch {
+    // Keep the original value for a deterministic decision.
+  }
+  const normalized = normalizeText(searchable);
+  if (/amazonense|klubinho|unidos[\s-]+do[\s-]+morro|unidos[\s-]+dos[\s-]+morros/.test(normalized)) return { accepted: false, reason: "blockedVenue" };
+  const hasRegionalSignal = /santos|guaruja|guaruj[aá]|baixada\s+santista/.test(normalized)
+    || activeAliases.some(alias => alias && normalized.includes(normalizeText(alias)))
+    || activeBrands.some(brand => [brand.name, ...(brand.matchTerms ?? [])].filter(Boolean).some(term => normalized.includes(normalizeText(String(term)))));
+  const explicitOtherRegion = /(?:s[aã]o\s+paulo|campinas|ribeir[aã]o\s+preto|s[aã]o\s+jose\s+dos\s+campos|guarulhos|santo\s+andr[eé]|s[aã]o\s+bernardo|curitiba|rio\s+de\s+janeiro|belo\s+horizonte|florian[oó]polis|porto\s+alegre)/.test(normalized)
+    && !/santos|guaruja|guaruj[aá]/.test(normalized);
+  if (explicitOtherRegion && !hasRegionalSignal) return { accepted: false, reason: "outsideRegion" };
+  const explicitIncompatibleGenre = /sertanej|pagode|samba|rock|mpb|forr[oó]|teatro|com[eé]dia|infantil|stand\s*up/.test(normalized);
+  const explicitEligibleGenre = /trap|rap|funk|house|techno|dj|eletr[oô]nica|electronic|edm|trance|tech\s*house/.test(normalized);
+  if (explicitIncompatibleGenre && !explicitEligibleGenre) return { accepted: false, reason: "incompatibleGenre" };
+  return { accepted: true };
+}
+
 function getIngresseSlug(url: string) {
   const parsed = new URL(url);
   const segments = parsed.pathname.split("/").filter(Boolean);
@@ -1568,16 +1598,17 @@ export async function fetchIngresseEventApi(url: string, cacheStore: IngresseCac
         "upgrade-insecure-requests": "1",
         "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
       },
-    }, getIngresseFetchTimeoutMs(), 2, options.signal);
+    }, getIngresseFetchTimeoutMs(), 1, options.signal);
     const structured = parseIngresseEventPayload(payload, url);
     if (!structured) throw createFetchError(`API pública do Ingresse sem dados essenciais para ${url}`);
     const text = [structured.title, structured.summary, structured.locationName, structured.address, structured.city, structured.eventDate].filter(Boolean).join(" ");
     if (!options.dryRun) await cacheStore.write({ cacheKey: ingresseCacheKey(url), sourceKey: "public:ingresse", sourceUrl: url, payload: structured, latitude: structured.latitude, longitude: structured.longitude }).catch(error => console.warn("[Ingestion cache] Could not save Ingresse payload:", sanitizeFetchFailure(error).message));
-    return { url, html: "", text: text.slice(0, 16_000), imageUrl: structured.imageUrl, structured };
+    if (verboseDryRunEnabled()) console.info("[Ingestion dry-run] ingresse response", { htmlHttpStatus: null, apiHttpStatus: 200, apiUrl: `${INGRESSE_SITE_API}/${encodeURIComponent(slug)}`, cacheFallback: false });
+    return { url, html: "", text: text.slice(0, 16_000), imageUrl: structured.imageUrl, structured, htmlHttpStatus: null, apiHttpStatus: 200 };
   } catch (error) {
     const failure = sanitizeFetchFailure(error);
-    // Um 403 indica bloqueio explícito do provedor; não reutilizamos cache potencialmente obsoleto.
-    if (failure.status === 403) throw Object.assign(error instanceof Error ? error : new Error(failure.message), { fetchFailure: failure });
+    // 403/404/429 são bloqueios, remoção ou rate-limit; não reutilizamos cache potencialmente obsoleto.
+    if ([403, 404, 429].includes(failure.status ?? 0)) throw Object.assign(error instanceof Error ? error : new Error(failure.message), { fetchFailure: failure });
     const cached = await cacheStore.read(ingresseCacheKey(url)).catch(() => undefined);
     if (cached) {
       try {
@@ -1598,6 +1629,8 @@ export type PublicPage = {
   text: string;
   imageUrl: string;
   adapter?: "blackpass" | "mringressos" | "ingresse" | "sympla" | "weticket" | "ticket360" | "zig" | "articket" | "parque-valongo" | "eventos-litoral" | "blue-med" | "gandaya" | "ra-entretenimento" | "generic";
+  htmlHttpStatus?: number | null;
+  apiHttpStatus?: number | null;
   adapterError?: string;
   durationMs?: number;
   structured?: Record<string, string | number | boolean | undefined> | Array<Record<string, string | number | boolean | undefined>>;
@@ -1736,7 +1769,7 @@ const MR_INGRESSOS_FETCH_TIMEOUT_MS = 20_000;
 const PUBLIC_FETCH_CONCURRENCY = 4;
 
 export function getPublicEnrichmentConcurrency(urls: string[]) {
-  return urls.some(url => publicSourceKey(url) === "public:zig") ? Math.min(3, PUBLIC_FETCH_CONCURRENCY) : PUBLIC_FETCH_CONCURRENCY;
+  return urls.some(url => ["public:zig", "public:ingresse"].includes(publicSourceKey(url))) ? Math.min(3, PUBLIC_FETCH_CONCURRENCY) : PUBLIC_FETCH_CONCURRENCY;
 }
 export const DRY_RUN_PUBLIC_ITEM_LIMITS = { "public:zig": 12 } as const;
 
@@ -2146,7 +2179,7 @@ export async function discoverCandidatePages(options: IngestionPipelineOptions =
     try {
       const origin = new URL(baseUrl).origin;
       const city = /guaruja/i.test(baseUrl) ? "guaruja" : "santos";
-      if (publicSourceKey(baseUrl) === "public:zig") return [];
+      if (["public:zig", "public:ingresse"].includes(publicSourceKey(baseUrl))) return [];
       return [
         `${origin}/api/events?city=${city}`,
         `${origin}/api/search?city=${city}`,
@@ -2219,14 +2252,28 @@ export async function discoverCandidatePages(options: IngestionPipelineOptions =
       for (const event of catalog) if (event.id) discovered.add(blackPassEventUrl(event.id));
     }
   }
+  const ingressePreFilterReasons: Record<IngresseCandidatePreFilterReason, number> = { blockedVenue: 0, outsideRegion: 0, incompatibleGenre: 0 };
+  const ingresseUrls = Array.from(discovered).filter(url => publicSourceKey(url) === "public:ingresse");
+  const ingresseFilteredUrls = new Set(ingresseUrls.filter(url => {
+    const result = preFilterIngresseCandidate(url, activeAliases, activeBrands);
+    if (result.accepted) return false;
+    if (result.reason) ingressePreFilterReasons[result.reason] += 1;
+    return true;
+  }));
+  const ingresseDiscovery = {
+    discovered: ingresseUrls.length,
+    preFiltered: ingresseFilteredUrls.size,
+    kept: ingresseUrls.length - ingresseFilteredUrls.size,
+    reasons: ingressePreFilterReasons,
+  };
   return { urls: Array.from(discovered).filter(url => {
     try {
       const host = new URL(url).hostname;
       const belongsToSource = !options.sourceKey || options.sourceKey === "public" || publicSourceKey(url) === options.sourceKey;
       const belongsToRequestedSource = !requestedSourceUrls || requestedSourceUrls.some(requested => requested === sanitizePublicSourceUrl(url) || (isPublicCatalogUrl(requested) && publicSourceKey(requested) === publicSourceKey(url)));
-      return belongsToSource && belongsToRequestedSource && (!host.endsWith("zig.tickets") || url !== "https://zig.tickets/pt-BR");
+      return belongsToSource && belongsToRequestedSource && !ingresseFilteredUrls.has(url) && (!host.endsWith("zig.tickets") || url !== "https://zig.tickets/pt-BR");
     } catch { return false; }
-  }).slice(0, 120), articketRegionalFiltered: regionalArticketCandidates.filtered.length, gandayaRegionalFiltered, gandayaApiStatus, gandayaApiMessage, gandayaDiagnostics, apifyStats, ...(zigDryRunSampling ? { zigDryRunSampling: { sourceKey: "public:zig", ...zigDryRunSampling } } : {}) };
+  }).slice(0, 120), articketRegionalFiltered: regionalArticketCandidates.filtered.length, gandayaRegionalFiltered, gandayaApiStatus, gandayaApiMessage, gandayaDiagnostics, apifyStats, ingresseDiscovery, ...(zigDryRunSampling ? { zigDryRunSampling: { sourceKey: "public:zig", ...zigDryRunSampling } } : {}) };
 }
 
 export type IngestionSourceReport = {
@@ -2378,11 +2425,12 @@ export async function runIngestionPipeline(options: IngestionPipelineOptions = {
     return matchesPublicTarget(value, sourceKey, activeAliases, activeBrands);
   };
   const discovery = await discoverCandidatePages(options, activeAliases, activeBrands);
-  const discoveredCandidateCount = discovery.urls.length;
+  const ingressePreFilter = discovery.ingresseDiscovery;
+  const discoveredCandidateCount = discovery.urls.length + (ingressePreFilter?.preFiltered ?? 0);
   const candidateSelection = dryRun ? limitDryRunCandidateUrls(options.sourceKey ?? "", discovery.urls) : { urls: discovery.urls };
   const candidateUrls = candidateSelection.urls;
   const dryRunSampling = candidateSelection.sampling ?? discovery.zigDryRunSampling;
-  if (candidateUrls.length === 0) return { imported: 0, persisted: 0, dryRun, dryRunAcceptedEvents: 0, read: 0, filtered: 0, duplicates: 0, missingCoordinates: 0, outOfBoundsCoordinates: 0, skipped: true, reason: "Nenhuma fonte de ingestão configurada", sourceReports: [] as IngestionSourceReport[], articketRegionalFiltered: discovery.articketRegionalFiltered };
+  if (candidateUrls.length === 0) return { imported: 0, persisted: 0, dryRun, dryRunAcceptedEvents: 0, read: 0, filtered: ingressePreFilter?.preFiltered ?? 0, duplicates: 0, missingCoordinates: 0, outOfBoundsCoordinates: 0, skipped: true, reason: "Nenhuma fonte de ingestão configurada", sourceReports: [] as IngestionSourceReport[], articketRegionalFiltered: discovery.articketRegionalFiltered, ingressePreFilter };
   const pages = await fetchWithConcurrency(candidateUrls, url => guardedFetchPublicPage(url, options), getPublicEnrichmentConcurrency(candidateUrls));
   const fulfilledPages = pages
     .filter((result): result is PromiseFulfilledResult<PublicPage> => result.status === "fulfilled")
@@ -2421,7 +2469,7 @@ export async function runIngestionPipeline(options: IngestionPipelineOptions = {
         dryRun
       );
     }
-    return { imported: 0, persisted: 0, dryRun, dryRunAcceptedEvents: 0, read: 0, filtered: 0, duplicates: 0, missingCoordinates: 0, outOfBoundsCoordinates: 0, skipped: false, discovered: discoveredCandidateCount, matchedSources: 0, fallbackUsed: fallbackPages.length, fetchFailures, filteredByReason, filteredSourceUrls, reason: "Nenhum evento dos locais-alvo encontrado nas fontes públicas", sourceReports: buildPublicSourceReports({ candidateUrls, pages, regionalFiltered: discovery.articketRegionalFiltered + discovery.gandayaRegionalFiltered, matchesTargetVenue }), articketRegionalFiltered: discovery.articketRegionalFiltered, gandayaRegionalFiltered: discovery.gandayaRegionalFiltered, dryRunSampling };
+    return { imported: 0, persisted: 0, dryRun, dryRunAcceptedEvents: 0, read: 0, filtered: (ingressePreFilter?.preFiltered ?? 0) + outsideTargetVenue, duplicates: 0, missingCoordinates: 0, outOfBoundsCoordinates: 0, skipped: false, discovered: discoveredCandidateCount, matchedSources: 0, fallbackUsed: fallbackPages.length, fetchFailures, filteredByReason, filteredSourceUrls, reason: "Nenhum evento dos locais-alvo encontrado nas fontes públicas", sourceReports: buildPublicSourceReports({ candidateUrls, pages, regionalFiltered: discovery.articketRegionalFiltered + discovery.gandayaRegionalFiltered, matchesTargetVenue }), articketRegionalFiltered: discovery.articketRegionalFiltered, gandayaRegionalFiltered: discovery.gandayaRegionalFiltered, dryRunSampling, ingressePreFilter };
   }
 
   const apiStructuredEvents = sourcePages.flatMap(page => {
@@ -2535,5 +2583,5 @@ export async function runIngestionPipeline(options: IngestionPipelineOptions = {
   const contentFiltered = filteredByReason.invalidStructuredEvent + filteredByReason.pastEvent;
   const read = simulation ? 0 : persistedCount + contentFiltered + duplicates;
   const ignored = contentFiltered + duplicates;
-  return { imported, persisted: persistedCount, added: simulation ? 0 : added, updated: simulation ? 0 : updated, ignored, dryRun: simulation, dryRunAcceptedEvents, read, filtered: contentFiltered, duplicates, missingCoordinates, outOfBoundsCoordinates, skipped: false, discovered: discoveredCandidateCount, matchedSources: sourcePages.length, fallbackUsed: fallbackPages.length, fetchFailures, filteredByReason, filteredSourceUrls, sourceReports, articketRegionalFiltered: discovery.articketRegionalFiltered, gandayaRegionalFiltered: discovery.gandayaRegionalFiltered, dryRunSampling };
+  return { imported, persisted: persistedCount, added: simulation ? 0 : added, updated: simulation ? 0 : updated, ignored, dryRun: simulation, dryRunAcceptedEvents, read, filtered: contentFiltered + (ingressePreFilter?.preFiltered ?? 0), duplicates, missingCoordinates, outOfBoundsCoordinates, skipped: false, discovered: discoveredCandidateCount, matchedSources: sourcePages.length, fallbackUsed: fallbackPages.length, fetchFailures, filteredByReason, filteredSourceUrls, sourceReports, articketRegionalFiltered: discovery.articketRegionalFiltered, gandayaRegionalFiltered: discovery.gandayaRegionalFiltered, dryRunSampling, ingressePreFilter };
 }

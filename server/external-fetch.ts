@@ -30,12 +30,13 @@ function sleep(delayMs: number) {
   return new Promise<void>(resolve => setTimeout(resolve, delayMs));
 }
 
-export function shouldRetryExternalFetch(error: unknown, externalSignal?: AbortSignal) {
+export function shouldRetryExternalFetch(error: unknown, externalSignal?: AbortSignal, options: { retryOnRateLimit?: boolean } = {}) {
   if (externalSignal?.aborted) return false;
   return error instanceof ExternalFetchError && (
     error.code === "NETWORK_ERROR" ||
     error.code === "TIMEOUT" ||
-    (error.code === "HTTP_ERROR" && [429, 502, 503, 504].includes(error.statusCode ?? 0))
+    (error.code === "HTTP_ERROR" && [502, 503, 504].includes(error.statusCode ?? 0)) ||
+    (options.retryOnRateLimit !== false && error.code === "HTTP_ERROR" && error.statusCode === 429)
   );
 }
 
@@ -54,7 +55,7 @@ function retryDelayMs(attempt: number, retryAfter: number) {
   return Math.round(base * (0.75 + Math.random() * 0.5));
 }
 
-export async function fetchExternal(url: string, init: RequestInit = {}, timeoutMs = 12_000, allowHttpError = false, externalSignal?: AbortSignal): Promise<Response> {
+export async function fetchExternal(url: string, init: RequestInit = {}, timeoutMs = 12_000, allowHttpError = false, externalSignal?: AbortSignal, retryOptions: { retryOnRateLimit?: boolean } = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   if (!headers.has("user-agent")) headers.set("user-agent", DEFAULT_USER_AGENT);
   if (!headers.has("accept")) headers.set("accept", "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.1");
@@ -84,13 +85,13 @@ export async function fetchExternal(url: string, init: RequestInit = {}, timeout
     } catch (error) {
       cleanup();
       if (error instanceof ExternalFetchError) {
-        lastError = new ExternalFetchError(error.message, error.code, error.statusCode, { retryAfterMs: error.retryAfterMs, attempts: attempt + 1, retryable: shouldRetryExternalFetch(error, externalSignal) });
+        lastError = new ExternalFetchError(error.message, error.code, error.statusCode, { retryAfterMs: error.retryAfterMs, attempts: attempt + 1, retryable: shouldRetryExternalFetch(error, externalSignal, retryOptions) });
       } else if (isAbortError(error)) {
         lastError = new ExternalFetchError(`Tempo limite de ${timeoutMs} ms excedido na fonte externa`, "TIMEOUT", null, { attempts: attempt + 1, retryable: true });
       } else {
         lastError = new ExternalFetchError("Não foi possível conectar à fonte externa", "NETWORK_ERROR", null, { attempts: attempt + 1, retryable: true });
       }
-      if (!shouldRetryExternalFetch(lastError, externalSignal) || attempt === EXTERNAL_FETCH_MAX_ATTEMPTS - 1) throw lastError;
+      if (!shouldRetryExternalFetch(lastError, externalSignal, retryOptions) || attempt === EXTERNAL_FETCH_MAX_ATTEMPTS - 1) throw lastError;
       await sleep(retryDelayMs(attempt, lastError instanceof ExternalFetchError ? (lastError.retryAfterMs ?? 0) : 0));
     }
   }
