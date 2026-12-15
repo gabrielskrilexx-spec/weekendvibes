@@ -841,7 +841,31 @@ function gandayaImageUrl(key: unknown) {
 function gandayaEventUrl(alias: unknown) { return typeof alias === "string" && alias.trim() ? `https://gandaya.dance/events/${encodeURIComponent(alias.trim())}` : ""; }
 function cleanPublicDescription(value: unknown) { return sanitizeEventText(String(value ?? "")).replace(/\s{2,}/g, " ").trim().slice(0, 4_000); }
 function inferGandayaGenre(title: string, description: string) {
-  return inferPersistedGenre([title, description]);
+  return inferPersistedGenre([title, description]) || (/\bmimada\b/i.test(title) ? "funk" : undefined);
+}
+
+const GANDAYA_TITLE_VENUE_RULES = [
+  { pattern: /\bcasa\s*412\b/i, name: "Casa 412", city: "Santos" as const },
+  { pattern: /\bverilonguinho\b/i, name: "Verilonguinho", city: "Santos" as const },
+  { pattern: /\blucky\s*scope\b/i, name: "Lucky Scope", city: "Guarujá" as const },
+  { pattern: /\blaroc\b/i, name: "Laroc Club", city: "Guarujá" as const },
+  { pattern: /\bprai[oô]\b/i, name: "Praiô", city: "Guarujá" as const },
+] as const;
+
+function isGenericGandayaLocation(value: string) {
+  return !value.trim() || /^(?:local\s+a\s+definir|a\s+definir|em\s+breve)$/i.test(value.trim());
+}
+
+export function resolveGandayaVenueFromTitle(title: string, locationName = "", address = "") {
+  if (!isGenericGandayaLocation(locationName)) return undefined;
+  const haystack = `${title} ${address}`;
+  return GANDAYA_TITLE_VENUE_RULES.find(rule => rule.pattern.test(haystack));
+}
+
+export function isAllowedManualImportVenue(value: string, activeAliases: string[] = []) {
+  const normalized = normalizeText(value);
+  if (/amazonense|klubinho|unidos\s+do\s+morro/.test(normalized)) return false;
+  return activeAliases.some(alias => normalized.includes(normalizeText(alias)));
 }
 
 function isFutureEventValue(value: string, now = new Date()) {
@@ -855,9 +879,11 @@ export function parseGandayaEventMetadata(event: GandayaEvent, url = gandayaEven
   const tags = Array.isArray(event.tags) ? event.tags.join(" ") : "";
   const description = cleanPublicDescription([event.description, tags, lineup].filter(Boolean).join(" "));
   const location = typeof event.location === "object" && event.location ? event.location as { name?: string; address?: string; city?: string; latitude?: number; longitude?: number } : {};
-  const locationName = typeof location === "object" ? String(location.name ?? "").trim() : String(event.location ?? "").trim();
+  const rawLocationName = typeof location === "object" ? String(location.name ?? "").trim() : String(event.location ?? "").trim();
   const address = typeof location === "object" ? String(location.address ?? "").trim() : "";
-  const city = gandayaCityFromSignals(locationName, address, typeof location === "object" ? location.city : undefined);
+  const titleVenue = resolveGandayaVenueFromTitle(title, rawLocationName, address);
+  const locationName = titleVenue?.name ?? rawLocationName;
+  const city = titleVenue?.city ?? gandayaCityFromSignals(locationName, address, typeof location === "object" ? location.city : undefined);
   const eventDate = typeof event.date === "object" && event.date ? String((event.date as { startDate?: string }).startDate ?? "").trim() : String(event.date ?? "").trim();
   const genre = inferGandayaGenre(title, description);
   const category = /show|festival|concerto|banda/.test(normalizeText(`${title} ${description}`)) ? "show" : genre ? "balada" : options.allowMissingClassification ? "evento_musical" : "";

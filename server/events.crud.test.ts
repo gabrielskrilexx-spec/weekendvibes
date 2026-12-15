@@ -11,6 +11,7 @@ vi.mock("./db", () => ({
   updateEventsPublication: vi
     .fn()
     .mockResolvedValue({ updated: 2, ids: [1, 2] }),
+  listActiveLocationAliasValues: vi.fn().mockResolvedValue(["Casa 412", "Centro Histórico de Santos", "Praiô", "Lucky Scope"]),
   getDb: vi.fn(),
   upsertUser: vi.fn(),
   getUserByOpenId: vi.fn(),
@@ -143,5 +144,8 @@ describe("events admin procedures", () => {
   it("imports a one-off Gandaya URL directly into events", async () => {
     const result = await appRouter.createCaller(ctx()).events.importOneOffUrl({ url: "https://gandaya.dance/events/sorry-project-46c6", cityOverride: "Santos", genreOverride: "Funk", publishImmediately: true });
     expect(result).toMatchObject({ ok: true, id: 77, title: "Sorry Project", city: "Santos" });
+  });
+  it("rejects an invalid Gandaya slug before fetching", async () => {
+    await expect(appRouter.createCaller(ctx()).events.importOneOffUrl({ url: "https://gandaya.dance/events/", cityOverride: "Santos", genreOverride: "funk", publishImmediately: true })).rejects.toThrow(/Slug Gandaya inválido/);
   });
 });

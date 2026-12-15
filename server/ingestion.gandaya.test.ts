@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { extractGandayaEventLinks, fetchGandayaRegionalEventLinks, filterGandayaRegionalCandidates, parseGandayaEventMetadata, publicPageToOneOffEvent, publicSourceKey } from "./ingestion";
+import { extractGandayaEventLinks, fetchGandayaRegionalEventLinks, filterGandayaRegionalCandidates, isAllowedManualImportVenue, parseGandayaEventMetadata, publicPageToOneOffEvent, publicSourceKey } from "./ingestion";
 import { DEFAULT_INGESTION_SOURCES, listIndexableVenueCatalogForTest } from "./db";
 
 describe("Gandaya public adapter", () => {
@@ -227,6 +227,23 @@ describe("Gandaya public adapter", () => {
     }, "https://gandaya.dance/events/sorry-project-46c6", { allowMissingClassification: true });
     expect(parsed).toMatchObject({ title: "Sorry Project", eventDate: "2026-12-05T01:00:00.000Z", imageUrl: "https://gandaya-prod.s3.us-east-2.amazonaws.com/flyers/sorry-project.jpg" });
     expect(publicPageToOneOffEvent({ url: "https://www.gandaya.dance/events/sorry-project-46c6", html: "", text: "", imageUrl: parsed?.imageUrl ?? "", structured: parsed }, { cityOverride: "Santos", genreOverride: "funk" })).toMatchObject({ city: "Santos", genre: "funk", sourceUrl: "https://www.gandaya.dance/events/sorry-project-46c6" });
+  });
+
+  it("resolve Mimada Casa 412 from the title when Gandaya returns a generic venue", () => {
+    expect(parseGandayaEventMetadata({
+      alias: "mimada-casa-412-b028",
+      title: "Mimada Casa 412",
+      description: "",
+      date: { startDate: "2099-12-05T01:00:00.000Z" },
+      location: { name: "Local a definir", address: "" },
+    }, undefined, { allowMissingClassification: true })).toMatchObject({ title: "Mimada Casa 412", locationName: "Casa 412", city: "Santos", genre: "funk" });
+  });
+
+  it("blocks prohibited venues even when their text resembles a local", () => {
+    expect(isAllowedManualImportVenue("Amazonense Santos", ["Amazonense", "Casa 412"])).toBe(false);
+    expect(isAllowedManualImportVenue("Klubinho Guarujá", ["Klubinho", "Casa 412"])).toBe(false);
+    expect(isAllowedManualImportVenue("Unidos do Morro", ["Unidos do Morro", "Casa 412"])).toBe(false);
+    expect(isAllowedManualImportVenue("Casa 412", ["Casa 412"])).toBe(true);
   });
 });
 

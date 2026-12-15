@@ -47,6 +47,7 @@ import {
   getPublicFeedRolloverHour,
   setPublicFeedRolloverHour,
   listOperationalAlerts,
+  listActiveLocationAliasValues,
   getDatabaseErrorDiagnostic,
   getDatabaseErrorLogContext,
   getOperationalSchemaDiagnostics,
@@ -106,7 +107,7 @@ import { runObservabilitySnapshotMaintenance } from "./scheduled-observability-m
 import { createPersistentExportJob, getPersistentExportJobStatus, getPersistentExportDownload, cancelPersistentExportJob, purgePersistentExportJobs, recoverOrphanedExportJobs, listExportHistory, listPendingFileDeleteQueue, getExportJobsMetrics, evaluateExportJobsOperationalAlerts, getExportJobsMetricsTrend, getExportJobAlertDetail, getExportJobsAlertSettings, updateExportJobsAlertSettings, getExportJobsTrendBucket, getExportJobsAlertEfficiency, compareExportJobsEfficiency, listExportJobsAlertSettingsHistory, recordExportAlertEvaluationSnapshot, listExportAlertEvaluationSnapshots, getExportJobsEfficiencyBucket, getExportJobsAlertEfficiencyTrend } from "./filtered-story-export-jobs";
 import { compareHeartbeatExecutionStats, evaluateHeartbeatHealth, evaluateHeartbeatPerformance, getHeartbeatExecutionStats, getHeartbeatHealthSettings, getHeartbeatExecutionSummary, listHeartbeatExecutionEvents, listHeartbeatHealthSettingsHistory, listHeartbeatIncidentsByRegression, recordHeartbeatExecutionEvent, updateHeartbeatHealthSettings, type HeartbeatEventType, type HeartbeatHealthEnvironment } from "./heartbeat-observability";
 import { approveGenreDiscoveryCandidate, DISCOVERY_CITIES, DISCOVERY_GENRES, listGenreDiscoveryCandidates, rejectGenreDiscoveryCandidate, runGenreDiscoveryScan } from "./genre-discovery";
-import { guardedFetchPublicPage, publicPageToOneOffEvent } from "./ingestion";
+import { guardedFetchPublicPage, isAllowedManualImportVenue, publicPageToOneOffEvent } from "./ingestion";
 
 const safeFilter = (max = 120) => z.string().trim().max(max).optional();
 
@@ -1733,9 +1734,17 @@ export const appRouter = router({
       .output(z.object({ ok: z.literal(true), id: z.number().int().positive(), created: z.boolean(), duplicate: z.boolean(), updated: z.boolean(), title: z.string(), city: z.enum(["Santos", "Guarujá"]), sourceUrl: z.string().url() }).strict())
       .mutation(async ({ input }) => {
         try {
+          const gandayaEventUrl = /^https:\/\/(?:www\.)?gandaya\.dance\/events\/([^/?#]+)\/?(?:[?#].*)?$/i.exec(input.url.trim());
+          if (input.url.toLowerCase().includes("gandaya.dance") && !gandayaEventUrl) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: "Slug Gandaya inválido. Use uma URL no formato https://gandaya.dance/events/<slug>." });
+          }
           const page = await guardedFetchPublicPage(input.url, { dryRun: true, bypassCircuitBreaker: true });
           const parsed = publicPageToOneOffEvent(page, { genreOverride: input.genreOverride, cityOverride: input.cityOverride });
-          if (!parsed) throw new TRPCError({ code: "BAD_REQUEST", message: "Não foi possível extrair título, data, local e cidade Santos/Guarujá dessa URL. Informe cidade e gênero quando a fonte não os publicar." });
+          if (!parsed) throw new TRPCError({ code: "BAD_REQUEST", message: "Validação incompleta: título, data, venue, cidade Santos/Guarujá e gênero elegível são obrigatórios. Informe cidade e gênero quando a fonte não os publicar." });
+          const activeAliases = await listActiveLocationAliasValues();
+          if (!isAllowedManualImportVenue(`${parsed.locationName} ${parsed.address}`, activeAliases)) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: "Venue fora da allowlist oficial ou bloqueada para importação manual." });
+          }
           const slugBase = parsed.title.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 150) || "evento-importado";
           const result = await saveEvent({ ...parsed, slug: `${slugBase}-${Date.now().toString(36)}`, isPublished: input.publishImmediately ? 1 : 0 });
           if (!result.id) throw new Error("A importação não retornou um ID de evento.");
