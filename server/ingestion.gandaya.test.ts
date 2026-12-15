@@ -107,10 +107,10 @@ describe("Gandaya public adapter", () => {
       }
       const alias = url.split("/").at(-1);
       const detail = alias === "sorry-project-46c6"
-          ? { alias, title: "Sorry Project", date: { startDate: "2099-12-06T01:00:00.000Z" }, location: { name: "Centro Histórico de Santos", address: "Centro, Santos - SP" } }
+          ? { alias, title: "Sorry Project", description: "Uma noite de funk", date: { startDate: "2099-12-06T01:00:00.000Z" }, location: { name: "Centro Histórico de Santos", address: "Centro, Santos - SP" } }
         : alias === "baile-guaruja"
-          ? { alias, title: "Baile Guarujá", date: { startDate: "2099-12-06T01:00:00.000Z" }, location: { name: "Praiô", address: "Guarujá - SP" } }
-          : { alias, title: "Evento Rio", date: { startDate: "2099-12-07T01:00:00.000Z" }, location: { name: "Casa Rio", address: "Rio de Janeiro - RJ" } };
+          ? { alias, title: "Baile Guarujá", description: "Festa de funk e música eletrônica", date: { startDate: "2099-12-06T01:00:00.000Z" }, location: { name: "Praiô", address: "Guarujá - SP" } }
+          : { alias, title: "Evento Rio", description: "Funk", date: { startDate: "2099-12-07T01:00:00.000Z" }, location: { name: "Casa Rio", address: "Rio de Janeiro - RJ" } };
       return new Response(JSON.stringify(detail), { status: 200, headers: { "content-type": "application/json" } });
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -127,17 +127,34 @@ describe("Gandaya public adapter", () => {
     }
   });
 
-  it("não consulta o endpoint auxiliar de busca nem shell SPA", async () => {
+  it("não consulta shell SPA e mantém busca complementar vazia sem candidatos", async () => {
     const originalFetch = globalThis.fetch;
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      expect(url).not.toContain("/search?");
       expect(url).not.toContain("gandaya.dance/?city=");
       return new Response(JSON.stringify([]), { status: 200, headers: { "content-type": "application/json" } });
     });
     vi.stubGlobal("fetch", fetchMock);
     try {
-      await expect(fetchGandayaRegionalEventLinks()).resolves.toMatchObject({ listingCount: 0, status: "empty", urls: [] });
+      await expect(fetchGandayaRegionalEventLinks()).resolves.toMatchObject({ listingCount: 0, status: "empty", urls: [], searchTermsAttempted: 1 });
+    } finally { vi.stubGlobal("fetch", originalFetch); }
+  });
+
+  it("consulta /search para Mimada, deduplica o slug e descarta evento privado com motivo explícito", async () => {
+    const originalFetch = globalThis.fetch;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/events/list")) return new Response(JSON.stringify([{ alias: "mimada-casa-412-b028", title: "Mimada Casa 412" }]), { status: 200 });
+      if (url.includes("/search?")) {
+        expect(url).toContain("term=mimada");
+        return new Response(JSON.stringify({ events: [{ alias: "mimada-casa-412-b028", title: "Mimada Casa 412" }] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ alias: "mimada-casa-412-b028", title: "Mimada Casa 412", marketplaceStatus: "PRIVATE", organization: { approved: false }, date: { startDate: "2026-12-26T01:00:00.000Z" } }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await expect(fetchGandayaRegionalEventLinks()).resolves.toMatchObject({ listingCount: 1, detailsAttempted: 1, privateOrUnapprovedOrMissingClassification: 1, searchTermsAttempted: 1, status: "empty", urls: [] });
+      expect(fetchMock.mock.calls.filter(([input]) => String(input).endsWith("/events/mimada-casa-412-b028"))).toHaveLength(1);
     } finally { vi.stubGlobal("fetch", originalFetch); }
   });
 
@@ -147,6 +164,7 @@ describe("Gandaya public adapter", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes("/events/list")) return new Response(JSON.stringify(Array.from({ length: 5 }, (_, i) => ({ alias: `event-${i}`, title: `Evento ${i}` }))), { status: 200, headers: { "content-type": "application/json" } });
+      if (url.includes("/search?")) return new Response(JSON.stringify({ events: [] }), { status: 200, headers: { "content-type": "application/json" } });
       active += 1; maximum = Math.max(maximum, active);
       await new Promise(resolve => setTimeout(resolve, 5)); active -= 1;
       return new Response(JSON.stringify({ alias: url.split("/").at(-1), title: "Festa Santos", date: { startDate: "2099-12-05T01:00:00.000Z" }, location: { name: "GOAT CLUB", address: "Santos - SP" }, description: "Funk" }), { status: 200, headers: { "content-type": "application/json" } });
@@ -155,9 +173,9 @@ describe("Gandaya public adapter", () => {
     try { await fetchGandayaRegionalEventLinks(); expect(maximum).toBeLessThanOrEqual(3); } finally { vi.stubGlobal("fetch", originalFetch); }
   });
 
-  it("não repete listagem em HTTP 429", async () => {
+  it.each([403, 404, 429])("não repete listagem em HTTP %s", async (status) => {
     const originalFetch = globalThis.fetch;
-    const fetchMock = vi.fn(async () => new Response("rate limited", { status: 429 }));
+    const fetchMock = vi.fn(async () => new Response("upstream blocked", { status }));
     vi.stubGlobal("fetch", fetchMock);
     try { await expect(fetchGandayaRegionalEventLinks()).resolves.toMatchObject({ status: "failed" }); expect(fetchMock).toHaveBeenCalledTimes(1); } finally { vi.stubGlobal("fetch", originalFetch); }
   });
@@ -167,11 +185,7 @@ describe("Gandaya public adapter", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes("/events/list")) {
-        const page = Number(new URL(url).searchParams.get("cursor")?.replace("cursor-", "") ?? "0");
-        return new Response(JSON.stringify({
-          data: [{ alias: "evento-santos", title: "Evento Santos" }],
-          pagination: { hasMore: true, nextCursor: `cursor-${page + 1}` },
-        }), { status: 200, headers: { "content-type": "application/json" } });
+        return new Response(JSON.stringify(Array.from({ length: 100 }, () => ({ alias: "evento-santos", title: "Evento Santos" }))), { status: 200, headers: { "content-type": "application/json" } });
       }
       if (url.includes("/search?")) return new Response(JSON.stringify({ events: [] }), { status: 200, headers: { "content-type": "application/json" } });
       return new Response(JSON.stringify({
@@ -189,7 +203,7 @@ describe("Gandaya public adapter", () => {
         detailsAttempted: 1,
         truncated: true,
       });
-      expect(fetchMock.mock.calls.filter(([input]) => String(input).includes("/events/list"))).toHaveLength(5);
+      expect(fetchMock.mock.calls.filter(([input]) => String(input).includes("/events/list"))).toHaveLength(7);
     } finally {
       vi.stubGlobal("fetch", originalFetch);
     }

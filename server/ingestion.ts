@@ -891,6 +891,9 @@ export type GandayaListingResult = {
   regionalAliases: number;
   detailsAttempted: number;
   detailsFailed: number;
+  privateOrUnapprovedOrMissingClassification: number;
+  searchTermsAttempted: number;
+  searchFailed: number;
   outsideRegion: number;
   missingGenre: number;
   futureEligible: number;
@@ -899,74 +902,89 @@ export type GandayaListingResult = {
   message: string;
 };
 
-function readGandayaPagination(payload: unknown) {
-  const root = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
-  const pagination = root.pagination && typeof root.pagination === "object" ? root.pagination as Record<string, unknown> : {};
-  const cursor = String(root.nextCursor ?? root.next_cursor ?? pagination.nextCursor ?? pagination.next_cursor ?? "").trim();
-  const hasMore = Boolean(root.hasMore ?? root.has_more ?? pagination.hasMore ?? pagination.has_more ?? cursor);
-  return { cursor, hasMore };
-}
+const GANDAYA_PRIVATE_OR_INCOMPLETE_REASON = "private_or_unapproved_or_missing_classification" as const;
+type GandayaDetailResult = { parsed?: ReturnType<typeof parseGandayaEventMetadata>; rejectionReason?: typeof GANDAYA_PRIVATE_OR_INCOMPLETE_REASON };
 
-async function fetchGandayaEventDetail(alias: string, options: { signal?: AbortSignal } = {}) {
+async function fetchGandayaEventDetail(alias: string, options: { signal?: AbortSignal } = {}): Promise<GandayaDetailResult> {
   const response = await fetchExternal(`${GANDAYA_API_BASE}/events/${encodeURIComponent(alias)}`, {
     headers: { accept: "application/json", "user-agent": "WeekendVibes/1.0", "cache-control": "no-cache" },
   }, GANDAYA_FETCH_TIMEOUT_MS, false, options.signal, { retryOnRateLimit: false });
   const payload = parseGandayaListingPayload(await readExternalBody(response));
-  if (!payload) return undefined;
+  if (!payload) throw createFetchError("API Gandaya retornou detalhe JSON inválido");
   const eventPayload = payload && typeof payload === "object"
     ? ((payload as { event?: unknown; data?: unknown }).event ?? (payload as { data?: unknown }).data ?? payload)
     : payload;
-  return eventPayload && typeof eventPayload === "object"
-    ? parseGandayaEventMetadata({ ...(eventPayload as GandayaEvent), alias }, gandayaEventUrl(alias), { allowMissingClassification: true })
-    : undefined;
+  if (!eventPayload || typeof eventPayload !== "object") return { rejectionReason: GANDAYA_PRIVATE_OR_INCOMPLETE_REASON };
+  const event = eventPayload as GandayaEvent & { marketplaceStatus?: string; organization?: { approved?: boolean } };
+  if (String(event.marketplaceStatus ?? "").toUpperCase() === "PRIVATE" || event.organization?.approved === false) {
+    return { rejectionReason: GANDAYA_PRIVATE_OR_INCOMPLETE_REASON };
+  }
+  const parsed = parseGandayaEventMetadata({ ...event, alias }, gandayaEventUrl(alias), { allowMissingClassification: true });
+  if (!parsed?.city || !parsed.locationName || !parsed.genre) return { rejectionReason: GANDAYA_PRIVATE_OR_INCOMPLETE_REASON };
+  return { parsed };
 }
 
-export async function fetchGandayaRegionalEventLinks(options: { signal?: AbortSignal } = {}): Promise<GandayaListingResult> {
+async function fetchGandayaSearchAliases(term: string, options: { signal?: AbortSignal } = {}) {
+  const url = `${GANDAYA_API_BASE}/search?term=${encodeURIComponent(term)}&skip=0&take=10`;
+  const response = await fetchExternal(url, { headers: { accept: "application/json", "user-agent": "WeekendVibes/1.0", "cache-control": "no-cache" } }, GANDAYA_FETCH_TIMEOUT_MS, false, options.signal, { retryOnRateLimit: false });
+  const payload = parseGandayaListingPayload(await readExternalBody(response));
+  if (!payload || typeof payload !== "object") return [];
+  const events = Array.isArray((payload as { events?: unknown }).events) ? (payload as { events: Array<{ alias?: unknown }> }).events : [];
+  return events.map(event => typeof event.alias === "string" ? event.alias.trim() : "").filter(Boolean);
+}
+
+export async function fetchGandayaRegionalEventLinks(options: { signal?: AbortSignal; searchTerms?: string[] } = {}): Promise<GandayaListingResult> {
   try {
     const allEvents: GandayaListingEvent[] = [];
-    let cursor = "";
     let truncated = false;
-    for (let page = 0; page < 5; page += 1) {
-      const response = await fetchExternal(`${GANDAYA_API_BASE}/events/list?take=${GANDAYA_LISTING_PAGE_SIZE}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, {
+    for (let page = 0; page < 7; page += 1) {
+      const skip = page * GANDAYA_LISTING_PAGE_SIZE;
+      const response = await fetchExternal(`${GANDAYA_API_BASE}/events/list?take=${GANDAYA_LISTING_PAGE_SIZE}&skip=${skip}`, {
         method: "POST",
         headers: { accept: "application/json", "content-type": "application/json", "user-agent": "WeekendVibes/1.0", "cache-control": "no-cache" },
-        body: JSON.stringify(cursor ? { cursor, take: GANDAYA_LISTING_PAGE_SIZE } : {}),
+        body: JSON.stringify({}),
       }, GANDAYA_FETCH_TIMEOUT_MS, false, options.signal, { retryOnRateLimit: false });
       const payload = parseGandayaListingPayload(await readExternalBody(response));
-      if (!payload) return { urls: [], listingCount: 0, regionalFiltered: 0, regionalAliases: 0, detailsAttempted: 0, detailsFailed: 0, outsideRegion: 0, missingGenre: 0, futureEligible: 0, truncated: false, status: "failed", message: "API Gandaya retornou JSON inválido." };
-      allEvents.push(...extractGandayaListingEvents(payload));
-      const pagination = readGandayaPagination(payload);
-      if (!pagination.hasMore || !pagination.cursor) break;
-      cursor = pagination.cursor;
-      if (page === 4) truncated = true;
+      const pageEvents = payload ? extractGandayaListingEvents(payload) : [];
+      if (!payload || !Array.isArray(payload) && pageEvents.length === 0) return { urls: [], listingCount: 0, regionalFiltered: 0, regionalAliases: 0, detailsAttempted: 0, detailsFailed: 0, privateOrUnapprovedOrMissingClassification: 0, searchTermsAttempted: 0, searchFailed: 0, outsideRegion: 0, missingGenre: 0, futureEligible: 0, truncated: false, status: "failed", message: "API Gandaya retornou JSON inválido." };
+      allEvents.push(...pageEvents);
+      if (pageEvents.length < GANDAYA_LISTING_PAGE_SIZE) break;
+      if (page === 6) truncated = true;
     }
     const listingCandidates = { regional: allEvents.filter(shouldEnrichGandayaListingCandidate), filtered: allEvents.filter(event => !shouldEnrichGandayaListingCandidate(event)) };
-    const aliases = Array.from(new Set(listingCandidates.regional.map(event => typeof event.alias === "string" ? event.alias.trim() : "").filter(Boolean)));
+    const listingAliases = listingCandidates.regional.map(event => typeof event.alias === "string" ? event.alias.trim() : "").filter(Boolean);
+    const searchTerms = Array.from(new Set(["mimada", ...(options.searchTerms ?? [])].map(term => String(term).trim().toLowerCase()).filter(term => term.length >= 3)));
+    const searchResults = await fetchWithConcurrency(searchTerms, term => fetchGandayaSearchAliases(term, options), 3);
+    const searchAliases = searchResults.flatMap(result => result.status === "fulfilled" ? result.value : []);
+    const aliases = Array.from(new Set([...listingAliases, ...searchAliases]));
     const details = await fetchWithConcurrency(aliases, alias => fetchGandayaEventDetail(alias, options), 3);
     const regional = new Set<string>();
     let detailFailures = 0;
+    let privateOrUnapprovedOrMissingClassification = 0;
     let missingGenre = 0;
     let futureEligible = 0;
     for (let index = 0; index < details.length; index += 1) {
       const result = details[index];
-      const listingEvent = allEvents.find(event => event.alias === aliases[index]);
-      if (result.status === "fulfilled" && result.value) {
-        const isFuture = isFutureEventValue(result.value.eventDate);
+      if (result.status === "fulfilled" && result.value.parsed) {
+        const parsed = result.value.parsed;
+        const isFuture = isFutureEventValue(parsed.eventDate);
         if (isFuture) futureEligible += 1;
-        if (!result.value.genre) missingGenre += 1;
-        if (isFuture && isGandayaRegionalCandidate({ city: result.value.city, address: result.value.address, location: result.value.locationName, text: result.value.text })) regional.add(aliases[index]);
+        if (!parsed.genre) missingGenre += 1;
+        if (isFuture && isGandayaRegionalCandidate({ city: parsed.city, address: parsed.address, location: parsed.locationName, text: parsed.text })) regional.add(aliases[index]);
+      } else if (result.status === "fulfilled" && result.value.rejectionReason === GANDAYA_PRIVATE_OR_INCOMPLETE_REASON) {
+        privateOrUnapprovedOrMissingClassification += 1;
       }
-      else if (result.status === "fulfilled" && listingEvent && isGandayaRegionalCandidate({ text: gandayaListingCandidateText(listingEvent) })) regional.add(aliases[index]);
       else if (result.status === "rejected") detailFailures += 1;
     }
     const urls = Array.from(regional, gandayaEventUrl).filter(Boolean);
     const regionalFiltered = Math.max(0, aliases.length - regional.size);
+    const searchFailed = searchResults.filter(result => result.status === "rejected").length;
     const message = urls.length > 0
-      ? `${urls.length} alias(es) regionais encontrados; listing=${aliases.length}, detalhes=${aliases.length}, falhas=${detailFailures}, foraRegiao=${regionalFiltered}, semGenero=${missingGenre}, futuros=${futureEligible}${truncated ? "; catálogo truncado no limite de páginas" : ""}.`
-      : `Nenhum alias regional encontrado; listing=${aliases.length}, detalhes=${aliases.length}, falhas=${detailFailures}, foraRegiao=${regionalFiltered}, semGenero=${missingGenre}, futuros=${futureEligible}${truncated ? "; catálogo truncado no limite de páginas" : ""}.`;
-    return { urls, listingCount: aliases.length, regionalFiltered, regionalAliases: regional.size, detailsAttempted: aliases.length, detailsFailed: detailFailures, outsideRegion: regionalFiltered, missingGenre, futureEligible, truncated, status: urls.length > 0 ? "succeeded" : "empty", message };
+      ? `${urls.length} alias(es) regionais encontrados; listing=${aliases.length}, buscas=${searchTerms.length}, detalhes=${aliases.length}, falhas=${detailFailures}, privados/incompletos=${privateOrUnapprovedOrMissingClassification}, foraRegiao=${regionalFiltered}, semGenero=${missingGenre}, futuros=${futureEligible}${truncated ? "; catálogo truncado no limite de 7 páginas" : ""}.`
+      : `Nenhum alias regional encontrado; listing=${aliases.length}, buscas=${searchTerms.length}, detalhes=${aliases.length}, falhas=${detailFailures}, privados/incompletos=${privateOrUnapprovedOrMissingClassification}, foraRegiao=${regionalFiltered}, semGenero=${missingGenre}, futuros=${futureEligible}${truncated ? "; catálogo truncado no limite de 7 páginas" : ""}.`;
+    return { urls, listingCount: aliases.length, regionalFiltered, regionalAliases: regional.size, detailsAttempted: aliases.length, detailsFailed: detailFailures, privateOrUnapprovedOrMissingClassification, searchTermsAttempted: searchTerms.length, searchFailed, outsideRegion: regionalFiltered, missingGenre, futureEligible, truncated, status: urls.length > 0 ? "succeeded" : "empty", message };
   } catch (error) {
-    return { urls: [], listingCount: 0, regionalFiltered: 0, regionalAliases: 0, detailsAttempted: 0, detailsFailed: 0, outsideRegion: 0, missingGenre: 0, futureEligible: 0, truncated: false, status: "failed", message: sanitizeFetchFailure(error).message };
+    return { urls: [], listingCount: 0, regionalFiltered: 0, regionalAliases: 0, detailsAttempted: 0, detailsFailed: 0, privateOrUnapprovedOrMissingClassification: 0, searchTermsAttempted: 0, searchFailed: 0, outsideRegion: 0, missingGenre: 0, futureEligible: 0, truncated: false, status: "failed", message: sanitizeFetchFailure(error).message };
   }
 }
 
@@ -2189,10 +2207,10 @@ export async function discoverCandidatePages(options: IngestionPipelineOptions =
     apifyStats.push({ sourceKey: "public:sympla", urls: browserApifySymplaUrls, status: fallback.status, attempted: fallback.attempted, message: fallback.message, httpStatus: fallback.httpStatus, finalUrl: fallback.finalUrl, debugTitle: fallback.debugTitle, cardsBeforeScroll: fallback.cardsBeforeScroll, cardsAfterScroll: fallback.cardsAfterScroll, linksByDomain: fallback.linksByDomain, retryable: fallback.retryable });
   }
   if (options.exploratoryApify && bases.some(url => publicSourceKey(url) === "public:gandaya")) {
-    const gandayaListing = await fetchGandayaRegionalEventLinks(options);
+    const gandayaListing = await fetchGandayaRegionalEventLinks({ ...options, searchTerms: activeBrands.flatMap(brand => [brand.name, ...(brand.matchTerms ?? [])]).filter((term): term is string => Boolean(term)) });
     gandayaApiStatus = gandayaListing.status;
     gandayaApiMessage = gandayaListing.message;
-    gandayaDiagnostics = { regionalFiltered: gandayaListing.regionalFiltered, listingCount: gandayaListing.listingCount, regionalAliases: gandayaListing.regionalAliases, detailsAttempted: gandayaListing.detailsAttempted, detailsFailed: gandayaListing.detailsFailed, outsideRegion: gandayaListing.outsideRegion, missingGenre: gandayaListing.missingGenre, futureEligible: gandayaListing.futureEligible, truncated: gandayaListing.truncated };
+    gandayaDiagnostics = { regionalFiltered: gandayaListing.regionalFiltered, listingCount: gandayaListing.listingCount, regionalAliases: gandayaListing.regionalAliases, detailsAttempted: gandayaListing.detailsAttempted, detailsFailed: gandayaListing.detailsFailed, privateOrUnapprovedOrMissingClassification: gandayaListing.privateOrUnapprovedOrMissingClassification, searchTermsAttempted: gandayaListing.searchTermsAttempted, searchFailed: gandayaListing.searchFailed, outsideRegion: gandayaListing.outsideRegion, missingGenre: gandayaListing.missingGenre, futureEligible: gandayaListing.futureEligible, truncated: gandayaListing.truncated };
     gandayaRegionalFiltered += gandayaListing.regionalFiltered;
     for (const link of gandayaListing.urls) discovered.add(link);
   }
@@ -2331,7 +2349,7 @@ export type IngestionSourceReport = {
   discovery?: { discovered: number; preFiltered: number; enriched: number; eligible: number; duplicates: number };
 };
 
-export type IngestionPipelineOptions = { dryRun?: boolean; sourceKey?: string; sourceUrls?: string[]; exploratorySourceUrls?: string[]; exploratoryApify?: boolean; signal?: AbortSignal };
+export type IngestionPipelineOptions = { dryRun?: boolean; sourceKey?: string; sourceUrls?: string[]; exploratorySourceUrls?: string[]; exploratoryApify?: boolean; signal?: AbortSignal; searchTerms?: string[] };
 type PublicSourceReportInput = {
   candidateUrls: string[];
   pages: PromiseSettledResult<PublicPage>[];
