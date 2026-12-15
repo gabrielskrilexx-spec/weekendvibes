@@ -127,23 +127,39 @@ describe("Gandaya public adapter", () => {
     }
   });
 
-  it("recupera alias regional omitido da listagem pelo endpoint público de busca", async () => {
+  it("não consulta o endpoint auxiliar de busca nem shell SPA", async () => {
     const originalFetch = globalThis.fetch;
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.includes("/events/list")) return new Response(JSON.stringify([]), { status: 200, headers: { "content-type": "application/json" } });
-      if (url.includes("/search?term=Santos")) return new Response(JSON.stringify({ events: [{ alias: "plants-santos-beats-edition-c057", title: "Plants Santos Beats Edition" }] }), { status: 200, headers: { "content-type": "application/json" } });
-      if (url.includes("/search?term=Guaruj")) return new Response(JSON.stringify({ events: [] }), { status: 200, headers: { "content-type": "application/json" } });
-      return new Response(JSON.stringify({ alias: "plants-santos-beats-edition-c057", title: "Plants Santos Beats Edition", description: "", date: { startDate: "2099-12-05T23:00:00.000Z" }, location: { name: "Verilonguinho", address: "Rua do Comércio, 72 - Centro, Santos - SP" } }), { status: 200, headers: { "content-type": "application/json" } });
+      expect(url).not.toContain("/search?");
+      expect(url).not.toContain("gandaya.dance/?city=");
+      return new Response(JSON.stringify([]), { status: 200, headers: { "content-type": "application/json" } });
     });
     vi.stubGlobal("fetch", fetchMock);
     try {
-      await expect(fetchGandayaRegionalEventLinks()).resolves.toMatchObject({
-        urls: ["https://gandaya.dance/events/plants-santos-beats-edition-c057"], listingCount: 1, regionalAliases: 1, missingGenre: 1, status: "succeeded",
-      });
-    } finally {
-      vi.stubGlobal("fetch", originalFetch);
-    }
+      await expect(fetchGandayaRegionalEventLinks()).resolves.toMatchObject({ listingCount: 0, status: "empty", urls: [] });
+    } finally { vi.stubGlobal("fetch", originalFetch); }
+  });
+
+  it("limita o enriquecimento da listagem a três requisições simultâneas", async () => {
+    const originalFetch = globalThis.fetch;
+    let active = 0; let maximum = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/events/list")) return new Response(JSON.stringify(Array.from({ length: 5 }, (_, i) => ({ alias: `event-${i}`, title: `Evento ${i}` }))), { status: 200, headers: { "content-type": "application/json" } });
+      active += 1; maximum = Math.max(maximum, active);
+      await new Promise(resolve => setTimeout(resolve, 5)); active -= 1;
+      return new Response(JSON.stringify({ alias: url.split("/").at(-1), title: "Festa Santos", date: { startDate: "2099-12-05T01:00:00.000Z" }, location: { name: "GOAT CLUB", address: "Santos - SP" }, description: "Funk" }), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try { await fetchGandayaRegionalEventLinks(); expect(maximum).toBeLessThanOrEqual(3); } finally { vi.stubGlobal("fetch", originalFetch); }
+  });
+
+  it("não repete listagem em HTTP 429", async () => {
+    const originalFetch = globalThis.fetch;
+    const fetchMock = vi.fn(async () => new Response("rate limited", { status: 429 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try { await expect(fetchGandayaRegionalEventLinks()).resolves.toMatchObject({ status: "failed" }); expect(fetchMock).toHaveBeenCalledTimes(1); } finally { vi.stubGlobal("fetch", originalFetch); }
   });
 
   it("marca truncamento quando a quinta página ainda informa cursor seguinte", async () => {

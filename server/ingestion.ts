@@ -26,6 +26,7 @@ const DEFAULT_SOURCE_URLS = [
   "https://www.sympla.com.br/eventos?city=guaruja-sp",
   "https://www.weticket.com.br/",
   "https://gandaya.dance/",
+  "https://www.ticket360.com.br/",
   "https://weticket.com.br/ap-22-edio-helloween-pedro-qua",
   "https://zig.tickets/pt-BR",
   "https://www.turismosantos.com.br/pt-br/tags/parque-valongo",
@@ -245,8 +246,9 @@ const PUBLIC_PLATFORM_BY_SOURCE: Record<string, string> = {
 const GANDAYA_API_BASE = "https://api.gandaya.dance";
 export const GANDAYA_FETCH_TIMEOUT_MS = 20_000;
 export const GANDAYA_REGIONAL_CITIES = ["Santos", "Guarujá"] as const;
+export const TICKET360_PUBLIC_CATALOG_URL = "https://www.ticket360.com.br/";
+export const PUBLIC_TICKETING_FETCH_TIMEOUT_MS = 20_000;
 const GANDAYA_LISTING_PAGE_SIZE = 100;
-const GANDAYA_SEARCH_TERMS = ["Santos", "Guarujá"] as const;
 
 function normalizeRegionalCity(value: string) {
   const normalized = normalizeText(value);
@@ -278,6 +280,17 @@ export function isGandayaRegionalCandidate(candidate: { city?: unknown; location
   const address = String(candidate.address ?? locationRecord?.address ?? "");
   if (gandayaCityFromSignals(locationName, address, String(candidate.city ?? locationRecord?.city ?? ""))) return true;
   return gandayaRegionalTextSignal(String(candidate.text ?? ""));
+}
+
+function shouldEnrichGandayaListingCandidate(candidate: { city?: unknown; location?: unknown; address?: unknown; text?: unknown }) {
+  const locationRecord = candidate.location && typeof candidate.location === "object" ? candidate.location as Record<string, unknown> : undefined;
+  const searchable = normalizeText([candidate.city, candidate.address, candidate.text, typeof candidate.location === "string" ? candidate.location : locationRecord?.name, locationRecord?.city, locationRecord?.address].filter(Boolean).join(" "));
+  if (/amazonense|klubinho|unidos[\s-]+do[\s-]+morro|unidos[\s-]+dos[\s-]+morros/.test(searchable)) return false;
+  const otherCity = /praia\s+grande|sao\s+vicente|cubatao|sao\s+paulo|rio\s+de\s+janeiro|curitiba/.test(searchable);
+  if (otherCity && !/santos|guaruja|guaruj[aá]/.test(searchable)) return false;
+  const incompatible = /sertanej|pagode|samba|rock|mpb|forro|teatro|infantil|comedia/.test(searchable);
+  const eligible = /trap|rap|funk|house|techno|dj|eletr|electronic|edm|trance/.test(searchable);
+  return !(incompatible && !eligible);
 }
 
 export function filterGandayaRegionalCandidates<T extends { city?: unknown; location?: unknown; address?: unknown; text?: unknown }>(candidates: T[]) {
@@ -791,6 +804,32 @@ function isBlueMedAgendaUrl(url: string) {
   try { const parsed = new URL(url); return parsed.hostname.endsWith("santosconventioncenter.com.br") && /\/agenda(?:-2026)?\/?$/.test(parsed.pathname); } catch { return false; }
 }
 
+export type Ticket360CandidatePreFilterReason = "blockedVenue" | "outsideRegion" | "incompatibleGenre";
+
+/** Applies only to evidence already present in a Ticket360 URL/slug; details are never fetched before this gate. */
+export function preFilterTicket360Candidate(url: string): { accepted: boolean; reason?: Ticket360CandidatePreFilterReason } {
+  let searchable = url;
+  try { const parsed = new URL(url); searchable = `${decodeURIComponent(parsed.pathname)} ${parsed.search}`; } catch { /* keep input */ }
+  const normalized = normalizeText(searchable);
+  if (/amazonense|klubinho|unidos[\s-]+do[\s-]+morro|unidos[\s-]+dos[\s-]+morros/.test(normalized)) return { accepted: false, reason: "blockedVenue" };
+  const explicitOtherRegion = /sao\s+paulo|campinas|curitiba|rio\s+de\s+janeiro|praia\s+grande|sao\s+vicente|cubatao/.test(normalized);
+  if (explicitOtherRegion && !/santos|guaruja|guaruj[aá]/.test(normalized)) return { accepted: false, reason: "outsideRegion" };
+  const explicitIncompatible = /sertanej|pagode|samba|rock|mpb|forro|teatro|infantil|comedia/.test(normalized);
+  const explicitEligible = /trap|rap|funk|house|techno|dj|eletr|electronic|edm|trance/.test(normalized);
+  if (explicitIncompatible && !explicitEligible) return { accepted: false, reason: "incompatibleGenre" };
+  return { accepted: true };
+}
+
+export function filterTicket360CandidateUrls(urls: string[]) {
+  const filtered = { blockedVenue: 0, outsideRegion: 0, incompatibleGenre: 0 };
+  const accepted: string[] = [];
+  for (const url of Array.from(new Set(urls.map(sanitizePublicSourceUrl)))) {
+    const result = preFilterTicket360Candidate(url);
+    if (result.accepted) accepted.push(url); else if (result.reason) filtered[result.reason] += 1;
+  }
+  return { accepted, filtered, preFiltered: urls.length - accepted.length };
+}
+
 type GandayaListingEvent = { id?: string | number; alias?: string; splashImageKey?: string | null; title?: string; date?: unknown; description?: string; city?: string; address?: string; tags?: string[]; location?: { name?: string; address?: string; city?: string; latitude?: number; longitude?: number } | string | null; lowestTicketPrice?: number | string | null };
 type GandayaEvent = GandayaListingEvent & { imageKey?: string | null; compressedImageKey?: string | null; endDate?: string; tags?: string[]; lineup?: Array<{ name?: string } | string>; location?: { name?: string; address?: string; city?: string; latitude?: number; longitude?: number } | string | null };
 
@@ -868,29 +907,10 @@ function readGandayaPagination(payload: unknown) {
   return { cursor, hasMore };
 }
 
-async function fetchGandayaSearchAliases(options: { signal?: AbortSignal } = {}) {
-  const aliases = new Set<string>();
-  for (const term of GANDAYA_SEARCH_TERMS) {
-    const response = await fetchExternal(`${GANDAYA_API_BASE}/search?term=${encodeURIComponent(term)}&skip=0&take=50`, {
-      headers: { accept: "application/json", "user-agent": "WeekendVibes/1.0", "cache-control": "no-cache" },
-    }, GANDAYA_FETCH_TIMEOUT_MS, false, options.signal);
-    const payload = parseGandayaListingPayload(await readExternalBody(response));
-    const events = payload && typeof payload === "object" && Array.isArray((payload as { events?: unknown }).events)
-      ? (payload as { events: unknown[] }).events
-      : [];
-    for (const event of events) {
-      if (!event || typeof event !== "object") continue;
-      const alias = String((event as { alias?: unknown }).alias ?? "").trim();
-      if (alias) aliases.add(alias);
-    }
-  }
-  return aliases;
-}
-
 async function fetchGandayaEventDetail(alias: string, options: { signal?: AbortSignal } = {}) {
   const response = await fetchExternal(`${GANDAYA_API_BASE}/events/${encodeURIComponent(alias)}`, {
     headers: { accept: "application/json", "user-agent": "WeekendVibes/1.0", "cache-control": "no-cache" },
-  }, GANDAYA_FETCH_TIMEOUT_MS, false, options.signal);
+  }, GANDAYA_FETCH_TIMEOUT_MS, false, options.signal, { retryOnRateLimit: false });
   const payload = parseGandayaListingPayload(await readExternalBody(response));
   if (!payload) return undefined;
   const eventPayload = payload && typeof payload === "object"
@@ -911,7 +931,7 @@ export async function fetchGandayaRegionalEventLinks(options: { signal?: AbortSi
         method: "POST",
         headers: { accept: "application/json", "content-type": "application/json", "user-agent": "WeekendVibes/1.0", "cache-control": "no-cache" },
         body: JSON.stringify(cursor ? { cursor, take: GANDAYA_LISTING_PAGE_SIZE } : {}),
-      }, GANDAYA_FETCH_TIMEOUT_MS, false, options.signal);
+      }, GANDAYA_FETCH_TIMEOUT_MS, false, options.signal, { retryOnRateLimit: false });
       const payload = parseGandayaListingPayload(await readExternalBody(response));
       if (!payload) return { urls: [], listingCount: 0, regionalFiltered: 0, regionalAliases: 0, detailsAttempted: 0, detailsFailed: 0, outsideRegion: 0, missingGenre: 0, futureEligible: 0, truncated: false, status: "failed", message: "API Gandaya retornou JSON inválido." };
       allEvents.push(...extractGandayaListingEvents(payload));
@@ -920,11 +940,9 @@ export async function fetchGandayaRegionalEventLinks(options: { signal?: AbortSi
       cursor = pagination.cursor;
       if (page === 4) truncated = true;
     }
-    const aliases = Array.from(new Set([
-      ...allEvents.map(event => typeof event.alias === "string" ? event.alias.trim() : "").filter(Boolean),
-      ...Array.from(await fetchGandayaSearchAliases(options)),
-    ]));
-    const details = await fetchWithConcurrency(aliases, alias => fetchGandayaEventDetail(alias, options), 8);
+    const listingCandidates = { regional: allEvents.filter(shouldEnrichGandayaListingCandidate), filtered: allEvents.filter(event => !shouldEnrichGandayaListingCandidate(event)) };
+    const aliases = Array.from(new Set(listingCandidates.regional.map(event => typeof event.alias === "string" ? event.alias.trim() : "").filter(Boolean)));
+    const details = await fetchWithConcurrency(aliases, alias => fetchGandayaEventDetail(alias, options), 3);
     const regional = new Set<string>();
     let detailFailures = 0;
     let missingGenre = 0;
@@ -1084,7 +1102,7 @@ export function isPublicCatalogUrl(url: string) {
     if (host.endsWith("mringressos.com.br")) return isMrIngressosCatalogUrl(url);
     if (host === "gandaya.dance") return isGandayaRootUrl(url);
     if (host.endsWith("weticket.com.br")) return path === "" || path === "/eventos" || path === "/events";
-    if (host.endsWith("ticket360.com.br")) return path === "" || path === "/eventos" || path.startsWith("/eventos/");
+    if (host.endsWith("ticket360.com.br")) return path === "";
     if (host.endsWith("zig.tickets")) return path === "" || path === "/pt-BR" || path === "/eventos" || path === "/event";
   } catch { /* malformed public URL */ }
   return false;
@@ -1732,7 +1750,7 @@ function publicFetchTimeoutMs(url: string) {
   if (sourceKey === "public:articket") return ARTICKET_FETCH_TIMEOUT_MS;
   if (sourceKey === "public:ingresse") return getIngresseFetchTimeoutMs();
   if (sourceKey === "public:sympla") return SYMPLA_FETCH_TIMEOUT_MS;
-  if (sourceKey === "public:ticket360") return SYMPLA_FETCH_TIMEOUT_MS;
+  if (sourceKey === "public:ticket360") return PUBLIC_TICKETING_FETCH_TIMEOUT_MS;
   if (sourceKey === "public:zig") return ZIG_FETCH_TIMEOUT_MS;
   if (sourceKey === "public:parque-valongo") return PARQUE_VALONGO_FETCH_TIMEOUT_MS;
   if (sourceKey === "public:eventos-litoral") return EVENTOS_LITORAL_FETCH_TIMEOUT_MS;
@@ -2117,6 +2135,8 @@ async function fetchPublicCatalogWithFallback(url: string, requestInit: RequestI
 export async function discoverCandidatePages(options: IngestionPipelineOptions = {}, activeAliases: string[] = [], activeBrands: Array<{ name?: string; matchTerms?: string[] }> = []) {
   const requestedSourceUrls = options.sourceUrls?.map(sanitizePublicSourceUrl);
   const configuredBases = filterExplicitPublicSourceUrls(await getEnabledConfiguredSourceUrls(), requestedSourceUrls);
+  const ticket360GlobalRequested = options.sourceKey === "public:ticket360" || requestedSourceUrls?.some(url => publicSourceKey(url) === "public:ticket360");
+  if (ticket360GlobalRequested && !configuredBases.some(url => publicSourceKey(url) === "public:ticket360" && isPublicCatalogUrl(url))) configuredBases.push(TICKET360_PUBLIC_CATALOG_URL);
   const forcedApifyBases = options.exploratoryApify ? getExploratoryApifyCatalogUrls() : [];
   const exploratoryBases = filterExplicitPublicSourceUrls(Array.from(new Set([...(options.exploratorySourceUrls ?? []), ...forcedApifyBases])), requestedSourceUrls);
   const bases = (options.sourceKey
@@ -2133,7 +2153,7 @@ export async function discoverCandidatePages(options: IngestionPipelineOptions =
   const regionalArticketCandidates = filterArticketRegionalCandidates(directArticketCandidates, activeAliases);
   let gandayaRegionalFiltered = 0;
   const zigCatalogs = bases.filter(url => publicSourceKey(url) === "public:zig" && isPublicCatalogUrl(url));
-  const crawlBases = bases.filter(url => !isIngresseCatalogRootUrl(url) && !isArticketEventUrl(url) && !(options.exploratoryApify && isGandayaRootUrl(url)) && !(publicSourceKey(url) === "public:zig" && isPublicCatalogUrl(url))).sort((left, right) => {
+  const crawlBases = bases.filter(url => !isIngresseCatalogRootUrl(url) && !isArticketEventUrl(url) && !(options.exploratoryApify && isGandayaRootUrl(url)) && !(publicSourceKey(url) === "public:zig" && isPublicCatalogUrl(url)) && !(publicSourceKey(url) === "public:ticket360" && isPublicCatalogUrl(url))).sort((left, right) => {
     const leftIsSympla = publicSourceKey(left) === "public:sympla" ? 0 : 1;
     const rightIsSympla = publicSourceKey(right) === "public:sympla" ? 0 : 1;
     return leftIsSympla - rightIsSympla;
@@ -2143,7 +2163,22 @@ export async function discoverCandidatePages(options: IngestionPipelineOptions =
   let gandayaApiStatus: GandayaListingResult["status"] | undefined;
   let gandayaApiMessage: string | undefined;
   let gandayaDiagnostics: Omit<GandayaListingResult, "urls" | "status" | "message"> | undefined;
+  const ticket360Catalogs = bases.filter(url => publicSourceKey(url) === "public:ticket360" && isPublicCatalogUrl(url));
+  const ticket360Discovery = { discovered: 0, preFiltered: 0, enriched: 0, filtered: { blockedVenue: 0, outsideRegion: 0, incompatibleGenre: 0 } };
   const basePages = await fetchWithConcurrency(crawlBases, url => guardedFetchPublicPage(url, { ...options, bypassCircuitBreaker: options.exploratoryApify === true }), PUBLIC_FETCH_CONCURRENCY);
+  const ticket360Pages = await fetchWithConcurrency(ticket360Catalogs, url => guardedFetchPublicPage(url, { ...options, bypassCircuitBreaker: options.exploratoryApify === true }), Math.min(3, PUBLIC_FETCH_CONCURRENCY));
+  for (const result of ticket360Pages) {
+    if (result.status !== "fulfilled") continue;
+    const links = extractPublicEventLinks(result.value.html, result.value.url).filter(url => publicSourceKey(url) === "public:ticket360");
+    const selection = filterTicket360CandidateUrls(links);
+    ticket360Discovery.discovered += links.length;
+    ticket360Discovery.preFiltered += selection.preFiltered;
+    ticket360Discovery.enriched += selection.accepted.length;
+    ticket360Discovery.filtered.blockedVenue += selection.filtered.blockedVenue;
+    ticket360Discovery.filtered.outsideRegion += selection.filtered.outsideRegion;
+    ticket360Discovery.filtered.incompatibleGenre += selection.filtered.incompatibleGenre;
+    selection.accepted.forEach(link => discovered.add(link));
+  }
   const exploratoryApifyActorId = getExploratoryApifyActorId();
   const browserApifySymplaUrls = options.exploratoryApify ? getExploratoryApifyCatalogUrls() : [];
   const browserApifyCompleted = new Set<string>();
@@ -2273,7 +2308,7 @@ export async function discoverCandidatePages(options: IngestionPipelineOptions =
       const belongsToRequestedSource = !requestedSourceUrls || requestedSourceUrls.some(requested => requested === sanitizePublicSourceUrl(url) || (isPublicCatalogUrl(requested) && publicSourceKey(requested) === publicSourceKey(url)));
       return belongsToSource && belongsToRequestedSource && !ingresseFilteredUrls.has(url) && (!host.endsWith("zig.tickets") || url !== "https://zig.tickets/pt-BR");
     } catch { return false; }
-  }).slice(0, 120), articketRegionalFiltered: regionalArticketCandidates.filtered.length, gandayaRegionalFiltered, gandayaApiStatus, gandayaApiMessage, gandayaDiagnostics, apifyStats, ingresseDiscovery, ...(zigDryRunSampling ? { zigDryRunSampling: { sourceKey: "public:zig", ...zigDryRunSampling } } : {}) };
+  }).slice(0, 120), articketRegionalFiltered: regionalArticketCandidates.filtered.length, gandayaRegionalFiltered, gandayaApiStatus, gandayaApiMessage, gandayaDiagnostics, ticket360Discovery, apifyStats, ingresseDiscovery, ...(zigDryRunSampling ? { zigDryRunSampling: { sourceKey: "public:zig", ...zigDryRunSampling } } : {}) };
 }
 
 export type IngestionSourceReport = {
@@ -2293,6 +2328,7 @@ export type IngestionSourceReport = {
   regionalFiltered?: number;
   regionalProcessed?: number;
   rejectionReasons: { fetchFailed: number; outsideTargetVenue: number; invalidStructuredEvent: number; duplicate: number; pastEvent: number };
+  discovery?: { discovered: number; preFiltered: number; enriched: number; eligible: number; duplicates: number };
 };
 
 export type IngestionPipelineOptions = { dryRun?: boolean; sourceKey?: string; sourceUrls?: string[]; exploratorySourceUrls?: string[]; exploratoryApify?: boolean; signal?: AbortSignal };
@@ -2306,6 +2342,8 @@ type PublicSourceReportInput = {
   sourceOutcomes?: Array<{ sourceKey: string; created: boolean; updated: boolean }>;
   regionalFiltered?: number;
   matchesTargetVenue?: (value: string) => boolean;
+  ensureSourceKeys?: string[];
+  discoveryMetrics?: Record<string, { discovered: number; preFiltered: number; enriched: number; eligible: number; duplicates: number }>;
 };
 
 function percentile(values: number[], percentileValue: number) {
@@ -2338,10 +2376,12 @@ function buildPublicSourceReports(input: PublicSourceReportInput): IngestionSour
       regionalProcessed: 0,
       latencySamples: [],
       rejectionReasons: { fetchFailed: 0, outsideTargetVenue: 0, invalidStructuredEvent: 0, duplicate: 0, pastEvent: 0 },
+      discovery: input.discoveryMetrics?.[sourceKey],
     };
     reports.set(sourceKey, created);
     return created;
   };
+  for (const sourceKey of input.ensureSourceKeys ?? []) getReport(sourceKey);
   input.candidateUrls.forEach((url, index) => {
     const report = getReport(publicSourceKey(url));
     report.read += 1;
@@ -2380,7 +2420,11 @@ function buildPublicSourceReports(input: PublicSourceReportInput): IngestionSour
       report.errors.push({ sourceUrl: url, url, sourceKey: publicSourceKey(url), status: null, httpStatus: null, errorCode: "PARSE_EMPTY", retryable: false, attempts: 1, message: page.value.adapterError });
     }
   });
-  for (const event of input.acceptedEvents ?? []) getReport(event.sourceKey).persistable += 1;
+  for (const event of input.acceptedEvents ?? []) {
+    const report = getReport(event.sourceKey);
+    report.persistable += 1;
+    if (report.discovery) report.discovery.eligible += 1;
+  }
   for (const rejected of input.rejectedEvents ?? []) {
     const report = getReport(rejected.sourceKey);
     report.filtered += 1;
@@ -2392,6 +2436,7 @@ function buildPublicSourceReports(input: PublicSourceReportInput): IngestionSour
   for (const sourceKey of input.duplicateSourceKeys ?? []) {
     const report = getReport(sourceKey);
     report.duplicates += 1;
+    if (report.discovery) report.discovery.duplicates += 1;
     report.ignored += 1;
     report.filtered += 1;
     report.rejectionReasons.duplicate += 1;
@@ -2469,7 +2514,7 @@ export async function runIngestionPipeline(options: IngestionPipelineOptions = {
         dryRun
       );
     }
-    return { imported: 0, persisted: 0, dryRun, dryRunAcceptedEvents: 0, read: 0, filtered: (ingressePreFilter?.preFiltered ?? 0) + outsideTargetVenue, duplicates: 0, missingCoordinates: 0, outOfBoundsCoordinates: 0, skipped: false, discovered: discoveredCandidateCount, matchedSources: 0, fallbackUsed: fallbackPages.length, fetchFailures, filteredByReason, filteredSourceUrls, reason: "Nenhum evento dos locais-alvo encontrado nas fontes públicas", sourceReports: buildPublicSourceReports({ candidateUrls, pages, regionalFiltered: discovery.articketRegionalFiltered + discovery.gandayaRegionalFiltered, matchesTargetVenue }), articketRegionalFiltered: discovery.articketRegionalFiltered, gandayaRegionalFiltered: discovery.gandayaRegionalFiltered, dryRunSampling, ingressePreFilter };
+    return { imported: 0, persisted: 0, dryRun, dryRunAcceptedEvents: 0, read: 0, filtered: (ingressePreFilter?.preFiltered ?? 0) + outsideTargetVenue, duplicates: 0, missingCoordinates: 0, outOfBoundsCoordinates: 0, skipped: false, discovered: discoveredCandidateCount, matchedSources: 0, fallbackUsed: fallbackPages.length, fetchFailures, filteredByReason, filteredSourceUrls, reason: "Nenhum evento dos locais-alvo encontrado nas fontes públicas", sourceReports: buildPublicSourceReports({ ensureSourceKeys: ["public:ticket360", "public:gandaya"], discoveryMetrics: { "public:ticket360": { discovered: discovery.ticket360Discovery?.discovered ?? 0, preFiltered: discovery.ticket360Discovery?.preFiltered ?? 0, enriched: discovery.ticket360Discovery?.enriched ?? 0, eligible: 0, duplicates: 0 }, "public:gandaya": { discovered: discovery.gandayaDiagnostics?.listingCount ?? 0, preFiltered: discovery.gandayaRegionalFiltered ?? 0, enriched: discovery.gandayaDiagnostics?.detailsAttempted ?? 0, eligible: 0, duplicates: 0 } }, candidateUrls, pages, regionalFiltered: discovery.articketRegionalFiltered + discovery.gandayaRegionalFiltered, matchesTargetVenue }), articketRegionalFiltered: discovery.articketRegionalFiltered, gandayaRegionalFiltered: discovery.gandayaRegionalFiltered, dryRunSampling, ingressePreFilter };
   }
 
   const apiStructuredEvents = sourcePages.flatMap(page => {
@@ -2578,7 +2623,7 @@ export async function runIngestionPipeline(options: IngestionPipelineOptions = {
     }
     imported += 1;
   }
-  const sourceReports = buildPublicSourceReports({ candidateUrls, pages, payloadEvents: payload.events, acceptedEvents, rejectedEvents, duplicateSourceKeys, sourceOutcomes, regionalFiltered: discovery.articketRegionalFiltered + discovery.gandayaRegionalFiltered, matchesTargetVenue });
+  const sourceReports = buildPublicSourceReports({ ensureSourceKeys: ["public:ticket360", "public:gandaya"], discoveryMetrics: { "public:ticket360": { discovered: discovery.ticket360Discovery?.discovered ?? 0, preFiltered: discovery.ticket360Discovery?.preFiltered ?? 0, enriched: discovery.ticket360Discovery?.enriched ?? 0, eligible: 0, duplicates: 0 }, "public:gandaya": { discovered: discovery.gandayaDiagnostics?.listingCount ?? 0, preFiltered: discovery.gandayaRegionalFiltered ?? 0, enriched: discovery.gandayaDiagnostics?.detailsAttempted ?? 0, eligible: 0, duplicates: 0 } }, candidateUrls, pages, payloadEvents: payload.events, acceptedEvents, rejectedEvents, duplicateSourceKeys, sourceOutcomes, regionalFiltered: discovery.articketRegionalFiltered + discovery.gandayaRegionalFiltered, matchesTargetVenue });
   const persistedCount = simulation ? 0 : added + updated;
   const contentFiltered = filteredByReason.invalidStructuredEvent + filteredByReason.pastEvent;
   const read = simulation ? 0 : persistedCount + contentFiltered + duplicates;

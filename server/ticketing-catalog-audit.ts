@@ -113,6 +113,13 @@ export function safeTicketingUrl(input: string) {
   }
 }
 
+export function isTicket360CatalogUrl(input: string) {
+  try {
+    const url = new URL(input);
+    return getTicketingPlatform(input) === "ticket360" && ["", "/"].includes(url.pathname.replace(/\/$/, ""));
+  } catch { return false; }
+}
+
 export function isExplicitTicketingEventUrl(input: string) {
   try {
     const url = new URL(input);

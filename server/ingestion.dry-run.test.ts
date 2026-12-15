@@ -96,7 +96,11 @@ describe("public ingestion dry-run", () => {
     expect(result.dryRun).toBe(true);
     expect(result.dryRunAcceptedEvents).toBe(1);
     expect(result.persisted).toBe(0);
-    expect(result.sourceReports).toEqual([expect.objectContaining({ sourceKey: "public:unknown", read: 1, persistable: 1 })]);
+    expect(result.sourceReports).toEqual(expect.arrayContaining([
+      expect.objectContaining({ sourceKey: "public:unknown", read: 1, persistable: 1 }),
+      expect.objectContaining({ sourceKey: "public:ticket360", read: 0, discovery: expect.objectContaining({ discovered: 0, preFiltered: 0, enriched: 0 }) }),
+      expect.objectContaining({ sourceKey: "public:gandaya", read: 0, discovery: expect.objectContaining({ discovered: 0, preFiltered: 0, enriched: 0 }) }),
+    ]));
     expect(mocks.saveEvent).not.toHaveBeenCalled();
   });
 
