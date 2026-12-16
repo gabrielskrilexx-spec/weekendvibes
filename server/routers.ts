@@ -271,6 +271,23 @@ const eventInput = z.object({
 });
 
 const adminOnly = adminProcedure;
+const adminRoutineSourceOutput = z
+  .object({
+    imported: z.number().int().nonnegative().optional(),
+    persisted: z.number().int().nonnegative().optional(),
+    added: z.number().int().nonnegative().optional(),
+    updated: z.number().int().nonnegative().optional(),
+    ignored: z.number().int().nonnegative().optional(),
+  })
+  .passthrough();
+const adminRoutineErrorOutput = z.union([
+  z.string().max(240),
+  z.object({
+    sourceKey: z.string().min(1).max(160),
+    status: z.number().int().nullable(),
+    message: z.string().max(240),
+  }).passthrough(),
+]);
 const ingestionLogsOutput = z
   .object({
     updatedAt: z.string(),
@@ -296,14 +313,12 @@ const adminRoutineSuccessOutput = z
   .object({
     ok: z.literal(true),
     archived: z.number().int().nonnegative(),
-    publicSources: z
-      .object({ imported: z.number().int().nonnegative() })
-      .strict(),
-    instagram: z.object({ imported: z.number().int().nonnegative() }).strict(),
+    publicSources: adminRoutineSourceOutput,
+    instagram: adminRoutineSourceOutput,
     startedAt: z.string(),
     finishedAt: z.string(),
     status: z.enum(["succeeded", "partial"]).optional(),
-    errors: z.array(z.string().max(240)).max(50).optional(),
+    errors: z.array(adminRoutineErrorOutput).max(50).optional(),
     automationSummary: z.record(z.string(), z.unknown()).optional(),
   })
   .strict();
