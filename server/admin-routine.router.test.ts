@@ -58,6 +58,28 @@ describe("adminRoutine tRPC contract", () => {
     const result = await appRouter.createCaller(context("admin")).adminRoutine.runSource({ sourceKey: "public:agenda", dryRun: false });
     expect(result).toMatchObject({ ok: true, sourceKey: "public:agenda", status: "partial", read: 4, added: 1, errors: ["Orçamento global de tempo excedido para public-agenda."] });
   });
+  it("aceita telemetria completa de Ticket360 e Gandaya sem falha de output", async () => {
+    vi.mocked(runIngestionSourceChunk).mockResolvedValueOnce({
+      sourceKey: "public:ticket360",
+      dryRun: false,
+      result: {
+        imported: 2,
+        read: 18,
+        persisted: 2,
+        added: 2,
+        updated: 0,
+        ignored: 16,
+        sourceReports: [
+          { sourceKey: "public:ticket360", read: 10, added: 1, updated: 0, ignored: 9, errors: [], discovery: { discovered: 18, preFiltered: 6, enriched: 12, truncated: false } },
+          { sourceKey: "public:gandaya", read: 8, added: 1, updated: 0, ignored: 7, errors: [], discovery: { discovered: 8, preFiltered: 2, enriched: 6, truncated: true, pageCount: 7 } },
+        ],
+        softDeadline: true,
+        retryHistory: [{ attempt: 1, status: 503, reason: "upstream temporary failure" }],
+      },
+    });
+    const result = await appRouter.createCaller(context("admin")).adminRoutine.runSource({ sourceKey: "public:ticket360", dryRun: false });
+    expect(result).toMatchObject({ ok: true, sourceKey: "public:ticket360", status: "succeeded", read: 10, added: 1 });
+  });
   it("propaga falha da fila manual como erro tRPC sanitizado", async () => {
     vi.mocked(queueWednesdayRoutineNow).mockRejectedValueOnce(new Error("Database unavailable: connection timeout"));
     await expect(appRouter.createCaller(context("admin")).adminRoutine.runNow()).rejects.toThrow("O serviço está temporariamente indisponível. Tente novamente.");
