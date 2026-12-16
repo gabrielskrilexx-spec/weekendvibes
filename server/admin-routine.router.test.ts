@@ -40,6 +40,24 @@ describe("adminRoutine tRPC contract", () => {
     expect(queueWednesdayRoutineNow).toHaveBeenCalledTimes(1);
     expect(runWednesdayRoutineNow).not.toHaveBeenCalled();
   });
+  it("valida o retorno succeeded da varredura por fonte via createCaller", async () => {
+    vi.mocked(runIngestionSourceChunk).mockResolvedValueOnce({
+      sourceKey: "public:agenda",
+      dryRun: false,
+      result: { sourceReports: [{ read: 4, added: 2, updated: 0, ignored: 2, errors: [] }] },
+    });
+    const result = await appRouter.createCaller(context("admin")).adminRoutine.runSource({ sourceKey: "public:agenda", dryRun: false });
+    expect(result).toMatchObject({ ok: true, sourceKey: "public:agenda", status: "succeeded", read: 4, added: 2, ignored: 2 });
+  });
+  it("valida partial quando o soft deadline deixa erro sanitizado no retorno", async () => {
+    vi.mocked(runIngestionSourceChunk).mockResolvedValueOnce({
+      sourceKey: "public:agenda",
+      dryRun: false,
+      result: { sourceReports: [{ read: 4, added: 1, updated: 0, ignored: 2, errors: [{ message: "Orçamento global de tempo excedido para public-agenda." }] }], status: "PARTIAL" },
+    });
+    const result = await appRouter.createCaller(context("admin")).adminRoutine.runSource({ sourceKey: "public:agenda", dryRun: false });
+    expect(result).toMatchObject({ ok: true, sourceKey: "public:agenda", status: "partial", read: 4, added: 1, errors: ["Orçamento global de tempo excedido para public-agenda."] });
+  });
   it("propaga falha da fila manual como erro tRPC sanitizado", async () => {
     vi.mocked(queueWednesdayRoutineNow).mockRejectedValueOnce(new Error("Database unavailable: connection timeout"));
     await expect(appRouter.createCaller(context("admin")).adminRoutine.runNow()).rejects.toThrow("O serviço está temporariamente indisponível. Tente novamente.");

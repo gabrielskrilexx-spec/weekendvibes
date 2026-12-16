@@ -302,6 +302,9 @@ const adminRoutineSuccessOutput = z
     instagram: z.object({ imported: z.number().int().nonnegative() }).strict(),
     startedAt: z.string(),
     finishedAt: z.string(),
+    status: z.enum(["succeeded", "partial"]).optional(),
+    errors: z.array(z.string().max(240)).max(50).optional(),
+    automationSummary: z.record(z.string(), z.unknown()).optional(),
   })
   .strict();
 const adminRoutineFailureOutput = z
