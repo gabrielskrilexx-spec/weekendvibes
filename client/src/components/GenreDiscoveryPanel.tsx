@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Download, ExternalLink, Loader2, Radar, X } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
+import { DISCOVERY_SOURCE_KEYS, DISCOVERY_SOURCE_LABELS } from "@shared/discovery-sources";
 
 const genres = [
   { value: undefined, label: "Todos" },
@@ -32,10 +33,32 @@ export default function GenreDiscoveryPanel() {
   const [city, setCity] = useState<string | undefined>();
   const utils = trpc.useUtils();
   const list = trpc.discovery.list.useQuery({ status, genre, city: city as never, limit: 100, offset: 0 });
-  const scan = trpc.discovery.scanNow.useMutation({
-    onSuccess: result => { toast.success(`Varredura concluída: ${result.inserted} novo(s), ${result.duplicates} duplicado(s).`); void list.refetch(); },
-    onError: error => toast.error(`Falha na varredura: ${error.message}`),
-  });
+  const [scanProgress, setScanProgress] = useState<{ running: boolean; active: string | null; completed: string[]; failures: string[]; inserted: number }>({ running: false, active: null, completed: [], failures: [], inserted: 0 });
+  const scan = trpc.discovery.scanNow.useMutation();
+  const runSequentialScan = async () => {
+    if (scanProgress.running) return;
+    setScanProgress({ running: true, active: null, completed: [], failures: [], inserted: 0 });
+    let inserted = 0;
+    const completed: string[] = [];
+    const failures: string[] = [];
+    for (const sourceKey of DISCOVERY_SOURCE_KEYS) {
+      const label = DISCOVERY_SOURCE_LABELS[sourceKey];
+      setScanProgress({ running: true, active: sourceKey, completed: [...completed], failures: [...failures], inserted });
+      try {
+        const result = await scan.mutateAsync({ sourceKey });
+        inserted += result.inserted;
+        if (result.status !== "succeeded") failures.push(`${label} (${result.errorCode ?? result.status})`);
+      } catch (error) {
+        failures.push(`${label} (${error instanceof Error ? error.message : "falha desconhecida"})`);
+      }
+      completed.push(sourceKey);
+      setScanProgress({ running: true, active: null, completed: [...completed], failures: [...failures], inserted });
+    }
+    setScanProgress({ running: false, active: null, completed, failures, inserted });
+    if (failures.length > 0) toast.warning(`Radar concluído parcialmente: ${failures.length} fonte(s) falharam; ${inserted} novo(s) candidato(s).`);
+    else toast.success(`Varredura concluída: ${inserted} novo(s) candidato(s).`);
+    void list.refetch();
+  };
   const approve = trpc.discovery.approve.useMutation({
     onSuccess: result => { toast.success(result.created ? "Candidato publicado na vitrine." : "Candidato processado."); void utils.discovery.list.invalidate(); },
     onError: error => toast.error(`Não foi possível aprovar: ${error.message}`),
@@ -46,12 +69,13 @@ export default function GenreDiscoveryPanel() {
   });
   const items = list.data?.items ?? [];
   const exportItems = useMemo(() => items, [items]);
-  const busy = scan.isPending || approve.isPending || reject.isPending;
+  const busy = scanProgress.running || scan.isPending || approve.isPending || reject.isPending;
   return <section data-testid="genre-discovery-panel" className="mt-6 overflow-hidden rounded-3xl border border-orange-300/20 bg-orange-300/[0.04]">
     <div className="flex flex-col gap-4 border-b border-white/10 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
       <div className="flex items-start gap-3"><Radar className="mt-1 text-orange-300" size={22} /><div><h2 className="font-black text-white">Radar de Descoberta por Estilo</h2><p className="mt-1 text-xs text-zinc-400">Candidatos públicos de Trap, Rap, Funk e Eletrônica para aprovação manual.</p></div></div>
-      <button type="button" onClick={() => scan.mutate({})} disabled={busy} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-orange-300 px-4 py-2 text-sm font-black text-zinc-950 disabled:cursor-wait disabled:opacity-50">{scan.isPending && <Loader2 size={16} className="animate-spin" />}{scan.isPending ? "Varredura em andamento..." : "Rodar varredura de descoberta"}</button>
+      <button type="button" onClick={() => void runSequentialScan()} disabled={busy} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-orange-300 px-4 py-2 text-sm font-black text-zinc-950 disabled:cursor-wait disabled:opacity-50">{busy && <Loader2 size={16} className="animate-spin" />}{scanProgress.running ? `Varrendo ${scanProgress.active ? DISCOVERY_SOURCE_LABELS[scanProgress.active as keyof typeof DISCOVERY_SOURCE_LABELS] : "fontes"}…` : "Rodar varredura de descoberta"}</button>
     </div>
+    {(scanProgress.running || scanProgress.completed.length > 0) && <div className="border-b border-white/10 px-5 py-3 text-xs text-zinc-300"><div className="flex flex-wrap gap-x-4 gap-y-1"><span>Progresso: {scanProgress.completed.length}/{DISCOVERY_SOURCE_KEYS.length} fontes</span><span>Novos candidatos acumulados: {scanProgress.inserted}</span><span>Falhas isoladas: {scanProgress.failures.length}</span></div>{scanProgress.failures.length > 0 && <p className="mt-1 text-amber-200">Continuou após: {scanProgress.failures.join(", ")}</p>}</div>}
     {scan.data && <details className="border-b border-white/10 p-4" open>
       <summary className="cursor-pointer list-none text-sm font-black text-orange-200">Diagnóstico da última varredura · {scan.data.scannedPages} URL(s), {scan.data.eligible} elegível(is), {scan.data.errors} falha(s)</summary>
       <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[1180px] text-left text-xs"><thead className="text-zinc-500"><tr><th className="px-2 py-2">Plataforma / estado</th><th className="px-2 py-2">Funil: buscados · lidos · elegíveis</th><th className="px-2 py-2">Cidade · gênero · data</th><th className="px-2 py-2">Duplicados · persistidos</th><th className="px-2 py-2">Bloqueados · vazios</th><th className="px-2 py-2">Apify / API</th></tr></thead><tbody>{scan.data.platformStats.map(stat => <tr key={stat.platform} className="border-t border-white/5"><td className="px-2 py-2 font-bold text-zinc-200"><div>{stat.platform}</div><span className="text-[10px] uppercase tracking-wide text-orange-200">{stat.state ?? "ok"}</span></td><td className="px-2 py-2 text-zinc-300">{stat.funnel.fetched} · {stat.funnel.parsed} · {stat.funnel.eligible}</td><td className="px-2 py-2 text-zinc-300">{stat.funnel.rejectedByCity} · {stat.funnel.rejectedByGenre} · {stat.funnel.rejectedByDate}</td><td className="px-2 py-2 text-zinc-300" title={stat.duplicateItems.map(item => `${item.title} · ${item.url}`).join("\n")}>{stat.funnel.duplicate} · {stat.funnel.persisted}</td><td className="px-2 py-2 text-zinc-300">{stat.funnel.blocked} · {stat.funnel.empty}</td><td className="px-2 py-2 font-semibold text-orange-200" title={stat.apifyMessage ?? stat.apiMessage ?? ""}>{stat.apifyStatus ? `${stat.apifyStatus}${stat.apifyUrls?.length ? ` · ${stat.apifyUrls.length} catálogo(s)` : ""}` : stat.apiStatus ? `${stat.apiStatus} · API` : "—"}</td></tr>)}</tbody></table></div>

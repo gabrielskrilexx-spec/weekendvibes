@@ -1480,11 +1480,13 @@ export async function finishIngestionRun(
       ? { ...rawDetails, reconciliation: normalizedReconciliation }
       : rawDetails;
     const mergedDetails = input.details !== undefined
-      ? mergeIngestionRunDetails(existing?.details, detailsWithReconciliation as Record<string, unknown>)
+      ? input.routine === "discovery-scan"
+        ? detailsWithReconciliation
+        : mergeIngestionRunDetails(existing?.details, detailsWithReconciliation as Record<string, unknown>)
       : undefined;
     const serializedDetails =
       input.details !== undefined
-        ? serializeRoutineDetails(mergedDetails, input.routine ?? "generic").slice(0, 20000)
+        ? serializeRoutineDetails(mergedDetails, input.routine ?? "generic").slice(0, input.routine === "discovery-scan" ? 8192 : 20000)
         : null;
     const updateResult = await db
       .update(ingestionRuns)

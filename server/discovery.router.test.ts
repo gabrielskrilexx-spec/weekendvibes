@@ -64,8 +64,17 @@ describe("discovery.scanNow tRPC contract", () => {
 
     const result = await appRouter.createCaller(adminContext()).discovery.scanNow({});
 
-    expect(result).toEqual(scanPayload);
-    expect(discoveryMocks.runGenreDiscoveryScan).toHaveBeenCalledWith({});
+    expect(result).toMatchObject({ ...scanPayload, status: "succeeded", timedOut: false, errorCode: null, sourceKey: null, runId: null, requests: 2, candidatesFound: 1 });
+    expect(discoveryMocks.runGenreDiscoveryScan).toHaveBeenCalledWith(expect.objectContaining({ sourceKey: undefined, sourceUrls: undefined, signal: expect.any(AbortSignal) }));
+  });
+
+  it("aceita execução individual por sourceKey e serializa falha sem Output validation failed", async () => {
+    const error = Object.assign(new Error("deadline"), { code: "DISCOVERY_DEADLINE" });
+    discoveryMocks.runGenreDiscoveryScan.mockRejectedValueOnce(error);
+
+    const result = await appRouter.createCaller(adminContext()).discovery.scanNow({ sourceKey: "public:gandaya" });
+
+    expect(result).toMatchObject({ status: "partial", timedOut: true, errorCode: "DISCOVERY_DEADLINE", sourceKey: "public:gandaya", scannedPages: 0, candidatesFound: 0 });
   });
 
   it("mantém o contrato estrito e rejeita uma métrica de diagnóstico desconhecida", async () => {

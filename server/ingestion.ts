@@ -2223,7 +2223,7 @@ export async function discoverCandidatePages(options: IngestionPipelineOptions =
     selection.accepted.forEach(link => discovered.add(link));
   }
   const exploratoryApifyActorId = getExploratoryApifyActorId();
-  const browserApifySymplaUrls = options.exploratoryApify ? getExploratoryApifyCatalogUrls() : [];
+  const browserApifySymplaUrls = options.exploratoryApify && (!options.sourceKey || options.sourceKey === "public:sympla") ? getExploratoryApifyCatalogUrls() : [];
   const browserApifyCompleted = new Set<string>();
   if (browserApifySymplaUrls.length > 0) {
     const fallback = await fetchApifyCatalogLinks(browserApifySymplaUrls, { ...options, actorId: exploratoryApifyActorId });

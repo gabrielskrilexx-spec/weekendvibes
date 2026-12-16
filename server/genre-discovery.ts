@@ -5,6 +5,7 @@ import { sanitizeEventText } from "../shared/event-text";
 import { EXPLORATORY_APIFY_CATALOG_URLS, guardedFetchPublicPage, discoverCandidatePages, publicSourceKey, type PublicPage } from "./ingestion";
 import { getDb, saveEvent } from "./db";
 import { classifyCanonicalGenres, canonicalGenreToPersisted } from "./genre-taxonomy";
+import { DISCOVERY_SOURCE_KEYS, type DiscoverySourceKey } from "../shared/discovery-sources";
 
 export const DISCOVERY_GENRES = ["trap", "rap", "funk", "eletrônica"] as const;
 export type DiscoveryGenre = typeof DISCOVERY_GENRES[number];
@@ -26,6 +27,8 @@ export const DISCOVERY_REGIONAL_SOURCE_URLS = [
   "https://www.weticket.com.br/?city=santos",
   "https://www.weticket.com.br/?city=guaruja",
 ] as const;
+export { DISCOVERY_SOURCE_KEYS };
+export type { DiscoverySourceKey };
 
 const DISCOVERY_CITY_PATTERNS: Array<[DiscoveryCity, RegExp]> = [
   ["Guarujá", /(?:^|[\s,|(/-])guaruj[aá](?:\s*[-/,]\s*sp\b|\s*\|\s*|$)/i],
@@ -198,11 +201,21 @@ export type GenreDiscoveryScanResult = {
   platformStats: DiscoveryPlatformStat[];
 };
 
-export async function runGenreDiscoveryScan(options: { now?: Date; sourceUrls?: string[] } = {}): Promise<GenreDiscoveryScanResult> {
+function throwIfDiscoveryAborted(signal?: AbortSignal) {
+  if (!signal?.aborted) return;
+  const error = new Error("Deadline da varredura atingido") as Error & { code?: string };
+  error.code = "DISCOVERY_DEADLINE";
+  throw error;
+}
+
+export async function runGenreDiscoveryScan(options: { now?: Date; sourceUrls?: string[]; sourceKey?: DiscoverySourceKey; signal?: AbortSignal } = {}): Promise<GenreDiscoveryScanResult> {
   const now = options.now ?? new Date();
-  const discovery = await discoverCandidatePages({ dryRun: true, exploratoryApify: true, sourceUrls: options.sourceUrls, exploratorySourceUrls: [...DISCOVERY_REGIONAL_SOURCE_URLS] });
+  throwIfDiscoveryAborted(options.signal);
+  const discovery = await discoverCandidatePages({ dryRun: true, exploratoryApify: true, sourceKey: options.sourceKey, sourceUrls: options.sourceUrls, exploratorySourceUrls: [...DISCOVERY_REGIONAL_SOURCE_URLS], signal: options.signal });
+  throwIfDiscoveryAborted(options.signal);
   const urls = discovery.urls.map(candidateUrl).filter(Boolean);
-  const pages = await Promise.allSettled(urls.map((url: string) => guardedFetchPublicPage(url, { dryRun: true })));
+  const pages = await Promise.allSettled(urls.map((url: string) => guardedFetchPublicPage(url, { dryRun: true, signal: options.signal })));
+  throwIfDiscoveryAborted(options.signal);
   const stats = new Map<string, DiscoveryPlatformStat>();
   const getStats = (platform: string) => {
     const current = stats.get(platform);
@@ -248,6 +261,7 @@ export async function runGenreDiscoveryScan(options: { now?: Date; sourceUrls?: 
   const knownCandidates = new Set(existingCandidates.map(row => candidateUrl(row.canonicalUrl)));
   const candidateUrls = filterDiscoveryCandidateUrls(urls, existingEventUrls, knownCandidates);
   for (let index = 0; index < pages.length; index += 1) {
+    throwIfDiscoveryAborted(options.signal);
     const settled = pages[index];
     const sourceUrl = urls[index];
     const platformStat = getStats(publicSourceKey(sourceUrl));
@@ -282,6 +296,7 @@ export async function runGenreDiscoveryScan(options: { now?: Date; sourceUrls?: 
     result.eligible += 1;
     platformStat.funnel.eligible += 1;
     funnel.eligible += 1;
+    throwIfDiscoveryAborted(options.signal);
     const inserted = await db.insert(discoveredEventCandidates).values(candidate).onConflictDoNothing({ target: discoveredEventCandidates.canonicalUrl }).returning({ id: discoveredEventCandidates.id });
     if (inserted.length > 0) { result.inserted += 1; platformStat.funnel.persisted += 1; funnel.persisted += 1; knownCandidates.add(normalizedUrl); }
     else {

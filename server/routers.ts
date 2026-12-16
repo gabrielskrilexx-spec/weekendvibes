@@ -86,6 +86,8 @@ import {
   getFilteredStoryDetail,
   listFilteredStoryAuditPage,
   getBrandMonitoringMetrics,
+  startIngestionRun,
+  finishIngestionRun,
 } from "./ingestion-reports";
 import {
   createLocationAlias,
@@ -108,6 +110,7 @@ import { createPersistentExportJob, getPersistentExportJobStatus, getPersistentE
 import { compareHeartbeatExecutionStats, evaluateHeartbeatHealth, evaluateHeartbeatPerformance, getHeartbeatExecutionStats, getHeartbeatHealthSettings, getHeartbeatExecutionSummary, listHeartbeatExecutionEvents, listHeartbeatHealthSettingsHistory, listHeartbeatIncidentsByRegression, recordHeartbeatExecutionEvent, updateHeartbeatHealthSettings, type HeartbeatEventType, type HeartbeatHealthEnvironment } from "./heartbeat-observability";
 import { approveGenreDiscoveryCandidate, DISCOVERY_CITIES, DISCOVERY_GENRES, listGenreDiscoveryCandidates, rejectGenreDiscoveryCandidate, runGenreDiscoveryScan } from "./genre-discovery";
 import { guardedFetchPublicPage, isAllowedManualImportVenue, publicPageToOneOffEvent } from "./ingestion";
+import { DISCOVERY_SOURCE_KEYS } from "../shared/discovery-sources";
 
 const safeFilter = (max = 120) => z.string().trim().max(max).optional();
 
@@ -633,6 +636,14 @@ const discoveryPlatformStatOutput = z.object({
   apiMessage: z.string().optional(),
 }).strict();
 export const discoveryScanOutput = z.object({
+  status: z.enum(["succeeded", "partial", "failed"]),
+  timedOut: z.boolean(),
+  errorCode: z.string().nullable(),
+  durationMs: z.number().int().nonnegative(),
+  sourceKey: z.string().nullable(),
+  runId: z.number().int().positive().nullable(),
+  requests: z.number().int().nonnegative(),
+  candidatesFound: z.number().int().nonnegative(),
   scannedPages: z.number().int().nonnegative(),
   eligible: z.number().int().nonnegative(),
   inserted: z.number().int().nonnegative(),
@@ -643,12 +654,93 @@ export const discoveryScanOutput = z.object({
   platformStats: z.array(discoveryPlatformStatOutput),
 }).strict();
 
+const discoveryScanInput = z.object({
+  sourceUrls: z.array(z.string().url()).max(50).optional(),
+  sourceKey: z.enum(DISCOVERY_SOURCE_KEYS).optional(),
+  connector: z.enum(DISCOVERY_SOURCE_KEYS).optional(),
+  runId: z.number().int().positive().optional(),
+}).strict().default({});
+
+const compactDiscoveryDetails = (input: {
+  sourceKey: string | null;
+  status: "succeeded" | "partial" | "failed";
+  durationMs: number;
+  requests: number;
+  candidatesFound: number;
+  errorCode: string | null;
+  platformStats: Array<{ platform: string; funnel: { fetched: number; eligible: number; persisted: number; duplicate: number; blocked: number; empty: number }; failures: number }>;
+}) => ({
+  discovery: {
+    sourceKey: input.sourceKey,
+    status: input.status,
+    durationMs: input.durationMs,
+    requests: input.requests,
+    candidatesFound: input.candidatesFound,
+    errorCode: input.errorCode,
+    platforms: input.platformStats.slice(0, DISCOVERY_SOURCE_KEYS.length).map(stat => ({
+      sourceKey: stat.platform,
+      status: stat.failures > 0 ? "failed" : "succeeded",
+      requests: stat.funnel.fetched,
+      candidatesFound: stat.funnel.eligible,
+      persisted: stat.funnel.persisted,
+      duplicates: stat.funnel.duplicate,
+      blocked: stat.funnel.blocked,
+      empty: stat.funnel.empty,
+    })),
+  },
+});
+
+async function executeDiscoveryScan(input: z.infer<typeof discoveryScanInput>) {
+  const sourceKey = input.sourceKey ?? input.connector ?? null;
+  if (input.sourceKey && input.connector && input.sourceKey !== input.connector) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "sourceKey e connector devem apontar para o mesmo conector." });
+  }
+  const startedAt = Date.now();
+  let runId = input.runId;
+  const controller = new AbortController();
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+      const error = new Error("Tempo limite da varredura atingido") as Error & { code?: string };
+      error.code = "DISCOVERY_DEADLINE";
+      reject(error);
+    }, 45_000);
+  });
+  const emptyResult = {
+    scannedPages: 0, eligible: 0, inserted: 0, duplicates: 0, filtered: 0, errors: 0,
+    funnel: { fetched: 0, parsed: 0, rejectedByCity: 0, rejectedByGenre: 0, rejectedByDate: 0, duplicate: 0, eligible: 0, persisted: 0, blocked: 0, empty: 0 },
+    platformStats: [],
+  };
+  try {
+    if (!runId) runId = await Promise.race([startIngestionRun({ routine: "discovery-scan", sourceKey: sourceKey ?? undefined }), timeout]);
+    const result = await Promise.race([runGenreDiscoveryScan({ sourceKey: sourceKey ?? undefined, sourceUrls: input.sourceUrls, signal: controller.signal }), timeout]);
+    const durationMs = Date.now() - startedAt;
+    const response = { ...result, status: "succeeded" as const, timedOut: false, errorCode: null, durationMs, sourceKey, runId: runId ?? null, requests: result.scannedPages, candidatesFound: result.eligible };
+    await finishIngestionRun(runId, { status: "succeeded", routine: "discovery-scan", sourceKey: sourceKey ?? undefined, durationMs, importedCount: result.inserted, failedCount: result.errors, counts: { read: result.scannedPages, filtered: result.filtered, persisted: result.inserted, duplicates: result.duplicates }, details: compactDiscoveryDetails(response) });
+    return response;
+  } catch (error) {
+    const durationMs = Date.now() - startedAt;
+    const errorCode = error && typeof error === "object" && "code" in error ? String((error as { code?: unknown }).code ?? "DISCOVERY_FAILED") : timedOut ? "DISCOVERY_DEADLINE" : "DISCOVERY_FAILED";
+    const didTimeout = timedOut || errorCode === "DISCOVERY_DEADLINE";
+    const status = didTimeout ? "partial" as const : "failed" as const;
+    const response = { ...emptyResult, status, timedOut: didTimeout, errorCode, durationMs, sourceKey, runId: runId ?? null, requests: 0, candidatesFound: 0 };
+    await finishIngestionRun(runId, { status, routine: "discovery-scan", sourceKey: sourceKey ?? undefined, durationMs, failedCount: 1, httpStatus: didTimeout ? 408 : 500, details: compactDiscoveryDetails(response) });
+    return response;
+  } finally {
+    if (timer) clearTimeout(timer);
+    controller.abort();
+  }
+}
+
 export const appRouter = router({
   discovery: router({
     scanNow: adminOnly
-      .input(z.object({ sourceUrls: z.array(z.string().url()).max(50).optional() }).strict().default({}))
+      .input(discoveryScanInput)
       .output(discoveryScanOutput)
-      .mutation(({ input }) => runGenreDiscoveryScan(input)),
+      .mutation(({ input }) => executeDiscoveryScan(input)),
     list: adminOnly
       .input(z.object({ status: z.enum(["pending", "approved", "rejected"]).default("pending"), genre: z.enum(DISCOVERY_GENRES).optional(), city: z.enum(DISCOVERY_CITIES).optional(), limit: z.number().int().positive().max(200).default(50), offset: z.number().int().nonnegative().default(0) }).strict())
       .output(z.object({ items: z.array(z.object({ id: z.number().int().positive(), canonicalUrl: z.string().url(), platform: z.string(), title: z.string(), eventDate: z.string().datetime(), city: z.string(), venueNameRaw: z.string().nullable(), matchedGenres: z.array(z.enum(DISCOVERY_GENRES)), flyerUrl: z.string().nullable(), description: z.string().nullable(), status: z.enum(["pending", "approved", "rejected"]), discoveredAt: z.string().datetime(), reviewedAt: z.string().datetime().nullable() }).strict()).max(200) }).strict())
