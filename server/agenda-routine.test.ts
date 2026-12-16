@@ -18,7 +18,7 @@ vi.mock("./instagram-pipeline", () => ({ runInstagramPipeline: mocks.runInstagra
 vi.mock("./ingestion-reports", () => ({ startIngestionRun: mocks.startIngestionRun, finishIngestionRun: mocks.finishIngestionRun, reconcileStaleIngestionRuns: mocks.reconcileStaleIngestionRuns }));
 vi.mock("./geocoding", () => ({ processPendingGeocoding: mocks.processPendingGeocoding }));
 
-import { AGENDA_ROUTINE_COMPOSITION, buildAutomationSourceSummariesForTest, normalizeTrackedStepResultForTest, runFullAgendaRoutine, runInstagramAgendaStep, runPublicAgendaStep, runScheduledWithRetriesForTest, isRetryableAgendaErrorForTest, getInstagramAgendaTimeoutMs, getPublicAgendaTimeoutMs, isIsolatedUrl503WarningForTest } from "./agenda-routine";
+import { AGENDA_ROUTINE_COMPOSITION, buildAutomationSourceSummariesForTest, buildIngestionExecutiveSummaryForTest, getFullAgendaSoftDeadlineMs, normalizeTrackedStepResultForTest, runFullAgendaRoutine, runInstagramAgendaStep, runPublicAgendaStep, runScheduledWithRetriesForTest, isRetryableAgendaErrorForTest, getInstagramAgendaTimeoutMs, getPublicAgendaTimeoutMs, isIsolatedUrl503WarningForTest } from "./agenda-routine";
 
 describe("agenda routine composition", () => {
   beforeEach(() => { vi.clearAllMocks(); vi.stubEnv("CRITICAL_ALERT_WEBHOOK_URL", ""); });
@@ -185,6 +185,26 @@ describe("agenda routine composition", () => {
     expect(getPublicAgendaTimeoutMs("manual")).toBe(45_000);
     vi.stubEnv("MANUAL_PUBLIC_AGENDA_TIMEOUT_MS", "70000");
     expect(getPublicAgendaTimeoutMs("manual")).toBe(45_000);
+  });
+
+  it("mantém o orçamento global padrão em 48 s e limita configurações entre 15 e 50 s", () => {
+    vi.stubEnv("MANUAL_FULL_AGENDA_SOFT_DEADLINE_MS", "");
+    vi.stubEnv("FULL_AGENDA_SOFT_DEADLINE_MS", "");
+    expect(getFullAgendaSoftDeadlineMs("manual")).toBe(48_000);
+    vi.stubEnv("MANUAL_FULL_AGENDA_SOFT_DEADLINE_MS", "1000");
+    expect(getFullAgendaSoftDeadlineMs("manual")).toBe(15_000);
+    vi.stubEnv("MANUAL_FULL_AGENDA_SOFT_DEADLINE_MS", "70000");
+    expect(getFullAgendaSoftDeadlineMs("manual")).toBe(50_000);
+  });
+
+  it("classifica como partial falhas ocorridas sob o soft deadline", () => {
+    expect(buildIngestionExecutiveSummaryForTest({
+      routine: "full-agenda",
+      startedAt: "2026-12-16T10:00:00.000Z",
+      finishedAt: "2026-12-16T10:00:48.000Z",
+      softDeadline: true,
+      steps: [{ sourceKey: "instagram", error: new Error("deadline exceeded") }],
+    })).toMatchObject({ status: "partial", errors: [{ sourceKey: "instagram" }] });
   });
 
   it("não repete erro 4xx nem execução manual", async () => {

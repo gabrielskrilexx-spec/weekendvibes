@@ -36,7 +36,7 @@ describe("public ingestion dry-run", () => {
   it("mantém no máximo três requisições simultâneas no enriquecimento da Zig", () => {
     expect(getPublicEnrichmentConcurrency(["https://zig.tickets/eventos/funk-santos"])).toBe(3);
     expect(getPublicEnrichmentConcurrency(["https://www.ingresse.com/funk-santos/"])).toBe(3);
-    expect(getPublicEnrichmentConcurrency(["https://source.example/events"])).toBe(4);
+    expect(getPublicEnrichmentConcurrency(["https://source.example/events"])).toBe(3);
   });
 
   it("não busca o HTML completo do catálogo Zig durante a descoberta do Dry-run", async () => {

@@ -1828,10 +1828,9 @@ export async function fetchMrIngressosWithRetry(url: string, init: RequestInit, 
   throw lastError instanceof Error ? lastError : new Error("Falha de timeout no Mr Ingressos");
 }
 const MR_INGRESSOS_FETCH_TIMEOUT_MS = 20_000;
-const PUBLIC_FETCH_CONCURRENCY = 4;
-
+const PUBLIC_FETCH_CONCURRENCY = 3;
 export function getPublicEnrichmentConcurrency(urls: string[]) {
-  return urls.some(url => ["public:zig", "public:ingresse"].includes(publicSourceKey(url))) ? Math.min(3, PUBLIC_FETCH_CONCURRENCY) : PUBLIC_FETCH_CONCURRENCY;
+  return Math.min(3, PUBLIC_FETCH_CONCURRENCY);
 }
 export const DRY_RUN_PUBLIC_ITEM_LIMITS = { "public:zig": 12 } as const;
 
@@ -2214,7 +2213,7 @@ export async function discoverCandidatePages(options: IngestionPipelineOptions =
   for (const result of ticket360Pages) {
     if (result.status !== "fulfilled") continue;
     const links = extractPublicEventLinks(result.value.html, result.value.url).filter(url => publicSourceKey(url) === "public:ticket360");
-    const selection = filterTicket360CandidateUrls(links);
+    const selection = filterTicket360CandidateUrls(links.slice(0, options.dryRun ? 12 : 36));
     ticket360Discovery.discovered += links.length;
     ticket360Discovery.preFiltered += selection.preFiltered;
     ticket360Discovery.enriched += selection.accepted.length;

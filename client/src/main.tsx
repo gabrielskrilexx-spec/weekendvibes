@@ -7,6 +7,7 @@ import { registerSW } from "virtual:pwa-register";
 import superjson from "superjson";
 import App from "./App";
 import { startLogin } from "./const";
+import { normalizeTrpcTransportResponse } from "./lib/trpcTransport";
 import "./index.css";
 
 if (import.meta.env.PROD && "serviceWorker" in navigator) {
@@ -83,7 +84,7 @@ const trpcClient = trpc.createClient({
           headers,
           cache: "no-store",
           credentials: "include",
-        });
+        }).then(response => normalizeTrpcTransportResponse(response, init?.body));
       },
     }),
   ],

@@ -30,10 +30,17 @@ export type AgendaProgressUpdate = {
   metrics?: { read?: number; added?: number; updated?: number; ignored?: number };
   error?: string;
 };
-export type FullAgendaRoutineOptions = { trigger?: "manual" | "scheduled"; runId?: number; forceApifyAll?: boolean; onProgress?: (update: AgendaProgressUpdate) => void };
+export type FullAgendaRoutineOptions = { trigger?: "manual" | "scheduled"; runId?: number; forceApifyAll?: boolean; signal?: AbortSignal; onProgress?: (update: AgendaProgressUpdate) => void };
 export type RetryAttempt = { attempt: number; startedAt: string; failedAt: string; reason: string; httpStatus: number | null };
 const MAX_SCHEDULED_RETRIES = 3;
 const RETRY_BASE_DELAY_MS = 1000;
+export const DEFAULT_FULL_AGENDA_SOFT_DEADLINE_MS = 48_000;
+export function getFullAgendaSoftDeadlineMs(trigger?: "manual" | "scheduled") {
+  const envKey = trigger === "manual" ? "MANUAL_FULL_AGENDA_SOFT_DEADLINE_MS" : "FULL_AGENDA_SOFT_DEADLINE_MS";
+  const configured = Number.parseInt(process.env[envKey] ?? "", 10);
+  if (!Number.isFinite(configured)) return DEFAULT_FULL_AGENDA_SOFT_DEADLINE_MS;
+  return Math.min(50_000, Math.max(15_000, configured));
+}
 async function archiveAgendaEvents() {
   const pastEvents = await archivePastEvents();
   const expiredSoldOutEvents = await archiveExpiredSoldOutEvents();
@@ -76,7 +83,14 @@ async function withAgendaTimeout<T>(work: (signal: AbortSignal) => Promise<T>, t
   else externalSignal?.addEventListener("abort", abortFromCaller, { once: true });
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await Promise.race([work(controller.signal), new Promise<T>((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(new Error(`Tempo limite de ${timeoutMs} ms excedido para ${label}.`)); }, timeoutMs); })]);
+    const abortPromise = new Promise<T>((_, reject) => {
+      if (externalSignal?.aborted) {
+        reject(new Error(`Orçamento global de tempo excedido para ${label}.`));
+        return;
+      }
+      externalSignal?.addEventListener("abort", () => reject(new Error(`Orçamento global de tempo excedido para ${label}.`)), { once: true });
+    });
+    return await Promise.race([work(controller.signal), abortPromise, new Promise<T>((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(new Error(`Tempo limite de ${timeoutMs} ms excedido para ${label}.`)); }, timeoutMs); })]);
   } finally {
     if (timer) clearTimeout(timer);
     externalSignal?.removeEventListener("abort", abortFromCaller);
@@ -399,12 +413,12 @@ export function buildAutomationSourceSummariesForTest(steps: AutomationStepInput
     : sourceReportsFromResult(step.sourceKey, step.result));
 }
 
-export function buildIngestionExecutiveSummaryForTest(input: { routine: string; startedAt: string; finishedAt: string; steps: AutomationStepInput[]; extraErrors?: Array<{ sourceKey: string; status: number | null; message: string }> }) {
+export function buildIngestionExecutiveSummaryForTest(input: { routine: string; startedAt: string; finishedAt: string; steps: AutomationStepInput[]; extraErrors?: Array<{ sourceKey: string; status: number | null; message: string }>; softDeadline?: boolean }) {
   const sources = buildAutomationSourceSummariesForTest(input.steps);
   const errors = [...(input.extraErrors ?? []), ...sources.flatMap(source => source.errors.map(error => ({ sourceKey: source.sourceKey, ...error })))]
     .map(error => ({ sourceKey: String(error.sourceKey).slice(0, 160), status: error.status == null ? null : Number(error.status), message: safeAutomationError(error.message) }));
   const failedSteps = input.steps.filter(step => Boolean(step.error) || (step.result && typeof step.result === "object" && (step.result as Record<string, unknown>).skipped === true)).length;
-  const status = failedSteps === input.steps.length && input.steps.length > 0 ? "failed" : errors.length > 0 ? "partial" : "succeeded";
+  const status = input.softDeadline && failedSteps > 0 ? "partial" : failedSteps === input.steps.length && input.steps.length > 0 ? "failed" : errors.length > 0 ? "partial" : "succeeded";
   return {
     routine: input.routine,
     status: status as "succeeded" | "partial" | "failed",
@@ -420,6 +434,12 @@ export function buildIngestionExecutiveSummaryForTest(input: { routine: string; 
 
 export async function runFullAgendaRoutine(options: FullAgendaRoutineOptions = {}) {
   const trigger = options.trigger ?? "scheduled";
+  const deadlineController = new AbortController();
+  const abortFromCaller = () => deadlineController.abort();
+  if (options.signal?.aborted) deadlineController.abort();
+  else options.signal?.addEventListener("abort", abortFromCaller, { once: true });
+  const deadlineMs = getFullAgendaSoftDeadlineMs(trigger);
+  const deadlineTimer = setTimeout(() => deadlineController.abort(), deadlineMs);
   const reportProgress = (update: AgendaProgressUpdate) => {
     try { options.onProgress?.(update); } catch (error) { console.warn("[Agenda routine] Progresso descartado:", safeAutomationError(error)); }
   };
@@ -432,7 +452,7 @@ export async function runFullAgendaRoutine(options: FullAgendaRoutineOptions = {
   reportProgress({ phase: "starting", step: 0, totalSteps: 4, message: "Iniciando execução da ingestão." });
   reportProgress({ phase: "archiving", step: 1, totalSteps: 4, message: "Limpando eventos expirados." });
   try {
-    archived = await archiveAgendaEvents();
+    archived = await withAgendaTimeout(() => archiveAgendaEvents(), deadlineMs, deadlineController.signal, "agenda-archive");
   } catch (error) {
     archiveError = { sourceKey: "pipeline", status: automationErrorStatus(error), message: safeAutomationError(error) };
   }
@@ -441,7 +461,7 @@ export async function runFullAgendaRoutine(options: FullAgendaRoutineOptions = {
   const publicPromise = withAgendaTimeout(
     signal => runPublicAgendaStep({ archive: false, track: false, signal }),
     getPublicAgendaTimeoutMs(trigger),
-    undefined,
+    deadlineController.signal,
     "public-agenda",
   ).then(value => {
     const source = sourceReportsFromResult("public", value && typeof value === "object" && "result" in value ? (value as { result: unknown }).result : value)[0];
@@ -451,7 +471,7 @@ export async function runFullAgendaRoutine(options: FullAgendaRoutineOptions = {
     reportProgress({ phase: "collecting", step: 2, totalSteps: 4, message: "Fontes públicas concluídas com erro.", sourceKey: "public", sourceStatus: "failed", error: safeAutomationError(error) });
     throw error;
   });
-  const instagramPromise = runInstagramAgendaStep({ archive: false, track: false, trigger, forceApifyAll: options.forceApifyAll }).then(value => {
+  const instagramPromise = runInstagramAgendaStep({ archive: false, track: false, trigger, forceApifyAll: options.forceApifyAll, signal: deadlineController.signal }).then(value => {
     const source = sourceReportsFromResult("instagram", value && typeof value === "object" && "result" in value ? (value as { result: unknown }).result : value)[0];
     reportProgress({ phase: "collecting", step: 2, totalSteps: 4, message: "Instagram concluído.", sourceKey: "instagram", sourceStatus: "succeeded", metrics: source ? { read: source.read, added: source.added, updated: source.updated, ignored: source.ignored } : undefined });
     return value;
@@ -460,6 +480,7 @@ export async function runFullAgendaRoutine(options: FullAgendaRoutineOptions = {
     throw error;
   });
   const [publicStep, instagramStep] = await Promise.allSettled([publicPromise, instagramPromise]);
+  const softDeadlineExceeded = deadlineController.signal.aborted;
   reportProgress({ phase: "finalizing", step: 3, totalSteps: 4, message: "Consolidando métricas e auditando o resultado." });
   const publicValue = publicStep.status === "fulfilled" ? publicStep.value : undefined;
   const instagramValue = instagramStep.status === "fulfilled" ? instagramStep.value : undefined;
@@ -474,6 +495,7 @@ export async function runFullAgendaRoutine(options: FullAgendaRoutineOptions = {
       { sourceKey: "instagram", result: instagram, error: instagramStep.status === "rejected" ? instagramStep.reason : undefined },
     ],
     extraErrors: archiveError ? [archiveError] : [],
+    softDeadline: softDeadlineExceeded,
   });
   const result = { runId, archived, publicSources, instagram, status: summary.status, automationSummary: summary, errors: summary.errors };
   reportProgress({ phase: summary.status === "failed" ? "failed" : "completed", step: 4, totalSteps: 4, message: summary.status === "succeeded" ? "Ingestão concluída com sucesso." : summary.status === "partial" ? "Ingestão concluída parcialmente; revise os erros." : "Ingestão concluída com falha crítica." });
@@ -487,12 +509,16 @@ export async function runFullAgendaRoutine(options: FullAgendaRoutineOptions = {
     sourceKey: "all",
     counts: { read: summary.sources.reduce((sum, source) => sum + source.read, 0), filtered: summary.ignored, persisted: summary.added + summary.updated },
   });
-  try {
-    const notification = await notifyIngestionSummary({ routine: "full-agenda", status: summary.status, startedAt, finishedAt: result.automationSummary.finishedAt, added: summary.added, updated: summary.updated, ignored: summary.ignored, errors: summary.errors, sources: summary.sources.map(source => ({ sourceKey: source.sourceKey, read: source.read, added: source.added, updated: source.updated, ignored: source.ignored, errors: source.errors.length })) });
-    if (!notification.sent) console.info("[Ingestion summary]", JSON.stringify({ routine: "full-agenda", status: summary.status, added: summary.added, updated: summary.updated, ignored: summary.ignored, errors: summary.errors.length, webhook: notification.skipped ? "not_configured" : "unavailable" }));
-  } catch (error) {
-    console.warn("[Ingestion summary] Notification failed", safeAutomationError(error));
+  if (!softDeadlineExceeded) {
+    try {
+      const notification = await notifyIngestionSummary({ routine: "full-agenda", status: summary.status, startedAt, finishedAt: result.automationSummary.finishedAt, added: summary.added, updated: summary.updated, ignored: summary.ignored, errors: summary.errors, sources: summary.sources.map(source => ({ sourceKey: source.sourceKey, read: source.read, added: source.added, updated: source.updated, ignored: source.ignored, errors: source.errors.length })) });
+      if (!notification.sent) console.info("[Ingestion summary]", JSON.stringify({ routine: "full-agenda", status: summary.status, added: summary.added, updated: summary.updated, ignored: summary.ignored, errors: summary.errors.length, webhook: notification.skipped ? "not_configured" : "unavailable" }));
+    } catch (error) {
+      console.warn("[Ingestion summary] Notification failed", safeAutomationError(error));
+    }
   }
+  clearTimeout(deadlineTimer);
+  options.signal?.removeEventListener("abort", abortFromCaller);
   return result;
 }
 
