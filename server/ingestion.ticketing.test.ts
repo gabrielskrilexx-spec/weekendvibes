@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { formatArticketSourceName } from "./db";
-import { ARTICKET_FETCH_TIMEOUT_MS, BLACKPASS_FETCH_TIMEOUT_MS, BLUE_MED_FETCH_TIMEOUT_MS, buildPublicEventIdentity, classifyPublicDiscoveryAccess, containsTargetVenue, discoverArticketEventLinks, EVENTOS_LITORAL_FETCH_TIMEOUT_MS, extractMrIngressosListingEvents, extractPublicEventLinks, filterArticketRegionalCandidates, getIngresseFetchTimeoutMs, getMonitoredPublicBrand, getPublicCatalogFallbackUrls, getTrackedPublicBrand, isArticketRegionalCandidate, matchesPublicTarget, matchesTrackedPublicBrand, PARQUE_VALONGO_FETCH_TIMEOUT_MS, parseArticketEventMetadata, parseBlackPassCatalogEvent, parseBlackPassEventMetadata, parseBlueMedAgendaEvents, parseEventosLitoralOrganizerMetadata, parseMrIngressosEventMetadata, parseRaArenaVeranoEvents, parseParqueValongoEventMetadata, parseSymplaEventMetadata, parseTicket360EventMetadata, PUBLIC_TICKETING_FETCH_TIMEOUT_MS, preFilterTicket360Candidate, filterTicket360CandidateUrls, TICKET360_PUBLIC_CATALOG_URL, isPublicCatalogUrl, parseTicketingEventMetadata, parseWeTicketEventMetadata, publicSourceKey, selectCanonicalAggregatorUrl, SYMPLA_FETCH_TIMEOUT_MS, WETICKET_FETCH_TIMEOUT_MS } from "./ingestion";
+import { ARTICKET_FETCH_MAX_ATTEMPTS, ARTICKET_FETCH_TIMEOUT_MS, BLACKPASS_FETCH_TIMEOUT_MS, BLUE_MED_FETCH_TIMEOUT_MS, buildPublicEventIdentity, classifyPublicDiscoveryAccess, containsTargetVenue, discoverArticketEventLinks, EVENTOS_LITORAL_FETCH_TIMEOUT_MS, extractMrIngressosListingEvents, extractPublicEventLinks, fetchBlackPassEventPage, filterArticketRegionalCandidates, getIngresseFetchTimeoutMs, getMonitoredPublicBrand, getPublicCatalogFallbackUrls, getTrackedPublicBrand, isArticketRegionalCandidate, matchesPublicTarget, matchesTrackedPublicBrand, PARQUE_VALONGO_FETCH_TIMEOUT_MS, parseArticketEventMetadata, parseBlackPassCatalogEvent, parseBlackPassEventMetadata, parseBlueMedAgendaEvents, parseEventosLitoralOrganizerMetadata, parseMrIngressosEventMetadata, parseRaArenaVeranoEvents, parseParqueValongoEventMetadata, parseSymplaEventMetadata, parseTicket360EventMetadata, PUBLIC_TICKETING_FETCH_TIMEOUT_MS, preFilterTicket360Candidate, filterTicket360CandidateUrls, TICKET360_PUBLIC_CATALOG_URL, isPublicCatalogUrl, parseTicketingEventMetadata, parseWeTicketEventMetadata, publicSourceKey, selectCanonicalAggregatorUrl, SYMPLA_FETCH_TIMEOUT_MS, WETICKET_FETCH_TIMEOUT_MS } from "./ingestion";
 
 describe("adapters de ticketeiras oficiais", () => {
   it("reconhece marcas monitoradas dinamicamente só nas plataformas configuradas", () => {
@@ -60,6 +60,18 @@ describe("adapters de ticketeiras oficiais", () => {
     })}</script><meta property="og:image" content="https://api.blackpass.com.br/web/events/goat.jpg">`;
     const parsed = parseBlackPassEventMetadata(html, "https://blackpass.com.br/event/700");
     expect(parsed).toMatchObject({ title: "Jungle Room • Pink Edition", eventDate: "2026-09-04T23:00:00-03:00", locationName: "GOAT CLUB", city: "Santos", priceCents: 8000, sourceUrl: "https://blackpass.com.br/event/700" });
+  });
+
+  it("busca o HTML da página do evento Black Pass sem consultar a API JSON obsoleta", async () => {
+    const url = "https://blackpass.com.br/event/700";
+    const html = `<script type="application/ld+json">${JSON.stringify({ "@type": "Event", name: "Jungle Room", startDate: "2030-09-04T23:00:00-03:00", location: { name: "GOAT CLUB", address: { addressLocality: "Santos" } } })}</script>`;
+    const fetchMock = vi.fn().mockResolvedValue(new Response(html, { status: 200, headers: { "content-type": "text/html" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const page = await fetchBlackPassEventPage(url);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(url, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(page).toMatchObject({ adapter: "blackpass", structured: { title: "Jungle Room", city: "Santos" } });
+    vi.unstubAllGlobals();
   });
 
   it("preserva horário explícito em data numérica completa", () => {
@@ -156,10 +168,7 @@ describe("adapters de ticketeiras oficiais", () => {
 
   it("usa apenas rotas alternativas comprovadas para catálogos que responderem 404", () => {
     expect(getPublicCatalogFallbackUrls("https://blacktag.com.br/")).toEqual(["https://blacktag.com.br/eventos"]);
-    expect(getPublicCatalogFallbackUrls("https://blackpass.com.br/")).toEqual([
-      "https://blackpass.com.br/events",
-      "https://api.blackpass.com.br/events/list",
-    ]);
+    expect(getPublicCatalogFallbackUrls("https://blackpass.com.br/")).toEqual(["https://blackpass.com.br/events"]);
     expect(getPublicCatalogFallbackUrls("https://www.sympla.com.br/eventos?city=santos-sp")).toEqual([]);
   });
 
@@ -282,7 +291,8 @@ describe("adapters de ticketeiras oficiais", () => {
       regional: [candidates[0], candidates[2]],
       filtered: [candidates[1]],
     });
-    expect(ARTICKET_FETCH_TIMEOUT_MS).toBe(12_000);
+    expect(ARTICKET_FETCH_TIMEOUT_MS).toBe(15_000);
+    expect(ARTICKET_FETCH_MAX_ATTEMPTS).toBe(1);
   });
 
   it("extrai somente eventos musicais futuros elegíveis da agenda Blue Med", () => {

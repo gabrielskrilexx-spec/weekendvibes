@@ -1029,23 +1029,8 @@ export async function fetchMetaBusinessDiscoveryPostsDetailed(token: string, acc
     ? { sourceKey: "instagram" as const, limit: DRY_RUN_INSTAGRAM_PROFILE_LIMIT, discovered: targets.length, inspected: inspectedTargets.length }
     : undefined;
   const forceRefresh = process.env.INGESTION_FORCE_INSTAGRAM === "1";
-  const gracefullySkippedHandles = new Set(["mimadafesta"]);
   for (const target of inspectedTargets) {
     const source = configuredSources.find(item => item.handle?.replace(/^@/, "").toLowerCase() === target.username.toLowerCase());
-    if (source && gracefullySkippedHandles.has(target.username.toLowerCase())) {
-      const message = "Perfil temporariamente ignorado: Meta Graph API retornou Invalid user id (OAuthException, code 110).";
-      if (!options.dryRun) {
-        const circuit = await allowSourceAttempt(source.sourceKey);
-        if (!circuit.allowed) {
-          transportFailures.push({ username: target.username, status: 0, kind: "circuit_open", message: "Fonte pausada pelo Circuit Breaker após erro Meta code 110." });
-          continue;
-        }
-        await registerSourceFailure({ sourceKey: source.sourceKey, routine: "instagram-agenda", status: 400, message });
-        await markIngestionSourceResult(source.sourceKey, { status: "skipped", message });
-      }
-      transportFailures.push({ username: target.username, status: 400, kind: "meta_invalid_user", message });
-      continue;
-    }
     if (source && !options.dryRun) {
       const circuit = await allowSourceAttempt(source.sourceKey);
       if (!circuit.allowed) {

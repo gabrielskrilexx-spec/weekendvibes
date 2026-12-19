@@ -31,37 +31,35 @@ import { isWafBlockedFailure } from "./ingestion";
 import { serializeIngestionCounts, serializeIngestionDetails, serializeRoutineDetails, parseJsonObjectColumn } from "./json-contracts";
 import { reconcileIngestionResult } from "./reconciliation";
 import type { RunStatus } from "../shared/domain";
-const PUBLIC_TICKETING_EVENT_TYPES = ["articket", "blackpass", "blacktag", "ingresse", "mringressos", "public_source", "sympla", "ticket360", "weticket", "zig"] as const;
-const BRAND_EVENT_TYPES_BY_PLATFORM: Record<string, readonly string[]> = {
-  articket: ["articket", "public_source"],
-  sympla: ["sympla"],
-  ingresse: ["ingresse"],
-  zig: ["zig"],
-  weticket: ["weticket"],
-  ticket360: ["ticket360"],
-  blacktag: ["blacktag", "public_source"],
-  blackpass: ["blackpass"],
-  mringressos: ["mringressos"],
-  instagram: ["instagram_agenda_weekend", "instagram_story", "instagram_highlight"],
-};
 const normalizeBrandMatch = (value: string) => value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "");
 
-function platformMatchesEventType(platforms: string[], sourceType: string | null) {
-  if (!sourceType) return false;
-  const configured = platforms.map(normalizeBrandMatch);
-  if (configured.includes("bilheteriasitinerantes") && (PUBLIC_TICKETING_EVENT_TYPES as readonly string[]).includes(sourceType)) return true;
-  return configured.some(platform => BRAND_EVENT_TYPES_BY_PLATFORM[platform]?.includes(sourceType));
+const BRAND_PLATFORM_BY_SOURCE_TYPE: Record<string, string> = {
+  articket: "ArTicket", blackpass: "Black Pass", blacktag: "Blacktag", gandaya: "Gandaya",
+  ingresse: "Ingresse", mringressos: "Mr Ingressos", source: "Bilheterias itinerantes",
+  sympla: "Sympla", ticket360: "Ticket360", weticket: "WeTicket", zig: "Zig",
+  manual: "Importação manual", manualentry: "Importação manual", manualimport: "Importação manual",
+  manualreview: "Importação manual", adminmanual: "Importação manual",
+};
+
+function platformForBrandEvent(sourceType: string | null) {
+  if (!sourceType) return null;
+  const normalized = normalizeBrandMatch(sourceType);
+  if (normalized.startsWith("instagram")) return "Instagram";
+  const sourceKey = normalized.startsWith("public") ? normalized.slice("public".length) : normalized;
+  return BRAND_PLATFORM_BY_SOURCE_TYPE[sourceKey] ?? null;
 }
 
 type MonitoredBrandConfig = { id: number; name: string; slug: string; platforms: string[]; cities: string[]; matchTerms: string[]; isActive: number };
-type MonitoredBrandEventRow = { title: string; sourceUrl: string | null; city: string | null; eventDate: Date; sourceType: string | null; createdAt: Date; updatedAt: Date };
+type MonitoredBrandEventRow = { title: string; description?: string | null; sourceUrl: string | null; city: string | null; eventDate: Date; sourceType: string | null; isPublished?: number; isArchived?: number; createdAt: Date; updatedAt: Date };
 
-export function aggregateBrandMonitoringMetrics(brands: MonitoredBrandConfig[], rows: MonitoredBrandEventRow[]) {
-  const metrics = new Map(brands.map(brand => [brand.slug, { editionsDetected: 0, rescrapes: 0, latestEditionDate: null as string | null, lastDetectedAt: null as string | null }]));
+export function aggregateBrandMonitoringMetrics(brands: MonitoredBrandConfig[], rows: MonitoredBrandEventRow[], now = new Date()) {
+  const metrics = new Map(brands.map(brand => [brand.slug, { editionsDetected: 0, rescrapes: 0, latestEditionDate: null as string | null, lastDetectedAt: null as string | null, platforms: [...brand.platforms] }]));
   for (const row of rows) {
-    const searchable = normalizeBrandMatch(`${row.title} ${row.sourceUrl ?? ""}`);
+    const eventPlatform = platformForBrandEvent(row.sourceType);
+    const eventDate = new Date(row.eventDate);
+    if (!eventPlatform || !Number.isFinite(eventDate.getTime()) || eventDate < now || row.isPublished === 0 || row.isArchived === 1) continue;
+    const searchable = normalizeBrandMatch(`${row.title} ${row.description ?? ""} ${row.sourceUrl ?? ""}`);
     const match = brands.find(brand =>
-      platformMatchesEventType(brand.platforms, row.sourceType) &&
       brand.cities.some(city => normalizeBrandMatch(city) === normalizeBrandMatch(row.city ?? "")) &&
       brand.matchTerms.some(term => {
         const normalizedTerm = normalizeBrandMatch(term);
@@ -71,10 +69,11 @@ export function aggregateBrandMonitoringMetrics(brands: MonitoredBrandConfig[], 
     if (!match) continue;
     const current = metrics.get(match.slug)!;
     current.editionsDetected += 1;
+    if (!current.platforms.some(platform => normalizeBrandMatch(platform) === normalizeBrandMatch(eventPlatform))) current.platforms.push(eventPlatform);
     const createdAt = new Date(row.createdAt).getTime();
     const updatedAt = new Date(row.updatedAt).getTime();
     if (updatedAt - createdAt > 60_000) current.rescrapes += 1;
-    const editionDate = new Date(row.eventDate).toISOString();
+    const editionDate = eventDate.toISOString();
     if (!current.latestEditionDate || editionDate > current.latestEditionDate) current.latestEditionDate = editionDate;
     const detectedAt = new Date(row.updatedAt).toISOString();
     if (!current.lastDetectedAt || detectedAt > current.lastDetectedAt) current.lastDetectedAt = detectedAt;
@@ -83,7 +82,6 @@ export function aggregateBrandMonitoringMetrics(brands: MonitoredBrandConfig[], 
     id: brand.id,
     name: brand.name,
     slug: brand.slug,
-    platforms: brand.platforms,
     cities: brand.cities,
     matchTerms: brand.matchTerms,
     isActive: brand.isActive === 1,
@@ -96,14 +94,11 @@ export async function getBrandMonitoringMetrics() {
   if (!db) return [];
   const brands = await db.select().from(monitoredBrands).where(eq(monitoredBrands.isActive, 1)).orderBy(asc(monitoredBrands.name));
   if (brands.length === 0) return [];
-  const sourceTypes = Array.from(new Set(brands.flatMap(brand => brand.platforms.flatMap(platform => {
-    const normalized = normalizeBrandMatch(platform);
-    return normalized === "bilheteriasitinerantes" ? [...PUBLIC_TICKETING_EVENT_TYPES] : [...(BRAND_EVENT_TYPES_BY_PLATFORM[normalized] ?? [])];
-  }))));
-  const rows = sourceTypes.length === 0 ? [] : await db.select({ id: events.id, title: events.title, sourceUrl: events.sourceUrl, city: events.city, eventDate: events.eventDate, sourceType: events.sourceType, createdAt: events.createdAt, updatedAt: events.updatedAt })
+  const now = new Date();
+  const rows = await db.select({ id: events.id, title: events.title, description: events.description, sourceUrl: events.sourceUrl, city: events.city, eventDate: events.eventDate, sourceType: events.sourceType, isPublished: events.isPublished, isArchived: events.isArchived, createdAt: events.createdAt, updatedAt: events.updatedAt })
     .from(events)
-    .where(inArray(events.sourceType, sourceTypes));
-  return aggregateBrandMonitoringMetrics(brands, rows);
+    .where(and(eq(events.isPublished, 1), eq(events.isArchived, 0), gte(events.eventDate, now)));
+  return aggregateBrandMonitoringMetrics(brands, rows, now);
 }
 
 export function isCriticalIngestionFailure(details: unknown) {

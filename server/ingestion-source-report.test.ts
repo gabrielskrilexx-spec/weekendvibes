@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildIngestionSourceReportSummaries } from "./ingestion-source-report";
+import { buildIngestionSourceReportSummaries, getConsecutiveSourceFailureCounts } from "./ingestion-source-report";
 
 describe("ingestion source report summaries", () => {
   it("creates a successful summary that replaces a stale failure message", () => {
@@ -47,5 +47,16 @@ describe("ingestion source report summaries", () => {
       instagram: { result: { sourceReports: [{ sourceKey: "instagram", read: 2, added: 1, errors: [] }] } },
     });
     expect(summaries.map(summary => summary.sourceKey)).toEqual(["public:articket", "instagram"]);
+  });
+
+  it("counts consecutive source failures from newest run until the latest success", () => {
+    const counts = getConsecutiveSourceFailureCounts([
+      { details: JSON.stringify({ sourceReports: [{ sourceKey: "public:articket", errors: [{ status: null }] }] }) },
+      { details: { sourceReports: [{ sourceKey: "public:articket", errors: [{ status: 504 }] }, { sourceKey: "public:blackpass", errors: [{ status: 404 }] }] } },
+      { details: { sourceReports: [{ sourceKey: "public:articket", errors: [] }, { sourceKey: "public:blackpass", errors: [] }] } },
+      { details: { sourceReports: [{ sourceKey: "public:articket", errors: [{ status: 504 }] }] } },
+    ]);
+    expect(counts.get("public:articket")).toBe(2);
+    expect(counts.get("public:blackpass")).toBe(1);
   });
 });

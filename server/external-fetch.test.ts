@@ -31,6 +31,14 @@ describe("external fetch hardening", () => {
     vi.unstubAllGlobals();
   });
 
+  it("honors a one-attempt budget for slow ticketing sources", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError("fetch failed"));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(fetchExternal("https://articket.example/events", {}, 15_000, false, undefined, { maxAttempts: 1 })).rejects.toMatchObject({ code: "NETWORK_ERROR", attempts: 1 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+  });
+
   it("never retries an HTTP block or a caller cancellation", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response("Forbidden", { status: 403 }));
     vi.stubGlobal("fetch", fetchMock);

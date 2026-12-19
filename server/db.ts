@@ -16,6 +16,7 @@ import { selectRelatedEvents } from "../shared/related-events";
 import { persistRemoteImage } from "./media-persistence";
 import { canonicalVenueSlug, dedupeVenueAliases, normalizeVenueValue, type IndexableVenue } from "../shared/venue-slugs";
 import { normalizeDiscoveredSourceUrl, resolveDiscoveredSourceMatch } from "../shared/source-url";
+import { getConsecutiveSourceFailureCounts } from "./ingestion-source-report";
 
 let _db: ReturnType<typeof drizzle> | null = null;
 
@@ -1378,7 +1379,15 @@ export async function listCircuitBreakerStatuses(dbOverride?: Awaited<ReturnType
   const db = dbOverride ?? await getDb();
   if (!db) { if (failIfUnavailable) throwDatabaseUnavailable(); return []; }
   await ensureDefaultIngestionSources(db);
-  return db.select({ sourceKey: ingestionSources.sourceKey, name: ingestionSources.name, kind: ingestionSources.kind, circuitState: ingestionSources.circuitState, circuitFailureCount: ingestionSources.circuitFailureCount, circuitOpenedAt: ingestionSources.circuitOpenedAt, circuitNextAttemptAt: ingestionSources.circuitNextAttemptAt, circuitLastError: ingestionSources.circuitLastError, lastStatus: ingestionSources.lastStatus, lastMessage: ingestionSources.lastMessage, lastHttpStatus: ingestionSources.lastHttpStatus, lastFailureReason: ingestionSources.lastFailureReason }).from(ingestionSources).orderBy(asc(ingestionSources.kind), asc(ingestionSources.name));
+  const [recentRuns, sources] = await Promise.all([
+    db.select({ details: ingestionRuns.details }).from(ingestionRuns).orderBy(desc(ingestionRuns.startedAt)).limit(500),
+    db.select({ sourceKey: ingestionSources.sourceKey, name: ingestionSources.name, kind: ingestionSources.kind, circuitState: ingestionSources.circuitState, circuitFailureCount: ingestionSources.circuitFailureCount, circuitOpenedAt: ingestionSources.circuitOpenedAt, circuitNextAttemptAt: ingestionSources.circuitNextAttemptAt, circuitLastError: ingestionSources.circuitLastError, lastStatus: ingestionSources.lastStatus, lastMessage: ingestionSources.lastMessage, lastHttpStatus: ingestionSources.lastHttpStatus, lastFailureReason: ingestionSources.lastFailureReason }).from(ingestionSources).orderBy(asc(ingestionSources.kind), asc(ingestionSources.name)),
+  ]);
+  const failureStreaks = getConsecutiveSourceFailureCounts(recentRuns);
+  return sources.map(source => ({
+    ...source,
+    consecutiveFailureCount: source.lastStatus === "failed" ? Math.max(1, failureStreaks.get(source.sourceKey) ?? 0) : 0,
+  }));
 }
 
 function circuitFailureThreshold() {

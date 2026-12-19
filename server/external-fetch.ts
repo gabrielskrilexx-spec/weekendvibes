@@ -55,13 +55,15 @@ function retryDelayMs(attempt: number, retryAfter: number) {
   return Math.round(base * (0.75 + Math.random() * 0.5));
 }
 
-export async function fetchExternal(url: string, init: RequestInit = {}, timeoutMs = 12_000, allowHttpError = false, externalSignal?: AbortSignal, retryOptions: { retryOnRateLimit?: boolean } = {}): Promise<Response> {
+export async function fetchExternal(url: string, init: RequestInit = {}, timeoutMs = 12_000, allowHttpError = false, externalSignal?: AbortSignal, retryOptions: { retryOnRateLimit?: boolean; maxAttempts?: number } = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   if (!headers.has("user-agent")) headers.set("user-agent", DEFAULT_USER_AGENT);
   if (!headers.has("accept")) headers.set("accept", "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.1");
 
   let lastError: unknown;
-  for (let attempt = 0; attempt < EXTERNAL_FETCH_MAX_ATTEMPTS; attempt += 1) {
+  const requestedAttempts = Number.isFinite(retryOptions.maxAttempts) ? Math.trunc(retryOptions.maxAttempts!) : EXTERNAL_FETCH_MAX_ATTEMPTS;
+  const maxAttempts = Math.max(1, Math.min(EXTERNAL_FETCH_MAX_ATTEMPTS, requestedAttempts));
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     const controller = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
@@ -91,7 +93,7 @@ export async function fetchExternal(url: string, init: RequestInit = {}, timeout
       } else {
         lastError = new ExternalFetchError("Não foi possível conectar à fonte externa", "NETWORK_ERROR", null, { attempts: attempt + 1, retryable: true });
       }
-      if (!shouldRetryExternalFetch(lastError, externalSignal, retryOptions) || attempt === EXTERNAL_FETCH_MAX_ATTEMPTS - 1) throw lastError;
+      if (!shouldRetryExternalFetch(lastError, externalSignal, retryOptions) || attempt === maxAttempts - 1) throw lastError;
       await sleep(retryDelayMs(attempt, lastError instanceof ExternalFetchError ? (lastError.retryAfterMs ?? 0) : 0));
     }
   }

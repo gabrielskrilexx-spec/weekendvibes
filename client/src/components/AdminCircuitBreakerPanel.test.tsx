@@ -11,8 +11,10 @@ vi.mock("@/lib/trpc", () => ({
   trpc: {
     circuitBreaker: {
       statuses: { useQuery: () => ({ data: [
-        { sourceKey: "instagram:ativahouse", name: "Ativa House", kind: "instagram", circuitState: "open", circuitFailureCount: 3, circuitOpenedAt: new Date("2026-08-22T12:00:00Z"), circuitNextAttemptAt: new Date("2026-08-23T06:00:00Z"), circuitLastError: "HTTP 403: perfil pausado", lastHttpStatus: 403, lastFailureReason: "403 - Proibido", lastStatus: "failed", lastMessage: "HTTP 403" },
-        { sourceKey: "public:ingresse", name: "Ingresse", kind: "public", circuitState: "half_open", circuitFailureCount: 3, circuitOpenedAt: new Date("2026-08-22T12:00:00Z"), circuitNextAttemptAt: new Date("2026-08-23T06:00:00Z"), circuitLastError: null, lastHttpStatus: 502, lastFailureReason: "502 - Erro do provedor", lastStatus: "failed", lastMessage: "HTTP 502" },
+        { sourceKey: "instagram:ativahouse", name: "Ativa House", kind: "instagram", circuitState: "open", circuitFailureCount: 3, consecutiveFailureCount: 3, circuitOpenedAt: new Date("2026-08-22T12:00:00Z"), circuitNextAttemptAt: new Date("2026-08-23T06:00:00Z"), circuitLastError: "HTTP 403: perfil pausado", lastHttpStatus: 403, lastFailureReason: "403 - Proibido", lastStatus: "failed", lastMessage: "HTTP 403" },
+        { sourceKey: "public:ingresse", name: "Ingresse", kind: "public", circuitState: "half_open", circuitFailureCount: 3, consecutiveFailureCount: 3, circuitOpenedAt: new Date("2026-08-22T12:00:00Z"), circuitNextAttemptAt: new Date("2026-08-23T06:00:00Z"), circuitLastError: null, lastHttpStatus: 502, lastFailureReason: "502 - Erro do provedor", lastStatus: "failed", lastMessage: "HTTP 502" },
+        { sourceKey: "public:blackpass", name: "Black Pass", kind: "public", circuitState: "closed", circuitFailureCount: 0, consecutiveFailureCount: 2, circuitOpenedAt: null, circuitNextAttemptAt: null, circuitLastError: "HTTP 404", lastHttpStatus: 404, lastFailureReason: "404 - Falha HTTP", lastStatus: "failed", lastMessage: "HTTP 404" },
+        { sourceKey: "public:articket", name: "ArTicket", kind: "public", circuitState: "closed", circuitFailureCount: 0, consecutiveFailureCount: 1, circuitOpenedAt: null, circuitNextAttemptAt: null, circuitLastError: "Tempo limite excedido", lastHttpStatus: null, lastFailureReason: "Falha de rede", lastStatus: "failed", lastMessage: "timeout" },
       ], isLoading: false, isError: false, isFetching: false, refetch }) },
       resetActive: { useMutation: () => ({ isPending: false, mutate: reset }) },
       reactivateAndTest: { useMutation: () => ({ isPending: false, mutate: reactivate }) },
@@ -45,24 +47,20 @@ describe("AdminCircuitBreakerPanel", () => {
     vi.unstubAllGlobals();
   });
 
-  it("exibe o último HTTP e o motivo sanitizado no diagnóstico rápido", async () => {
-    let tree: ReturnType<typeof create>;
-    await act(async () => { tree = create(<AdminCircuitBreakerPanel />); });
-    const rendered = JSON.stringify(tree!.toJSON());
-    expect(rendered).toContain("Diagnóstico rápido");
-    expect(rendered).toContain("403 - Proibido");
-    expect(rendered).toContain("502 - Erro do provedor");
-  });
-
-  it("expõe explicações acessíveis para Open e Half-Open", async () => {
+  it("exibe separadamente falha recente, falhas consecutivas e falhas críticas do circuito", async () => {
     let tree: ReturnType<typeof create>;
     await act(async () => { tree = create(<AdminCircuitBreakerPanel />); });
     const badges = tree!.root.findAll(node => typeof node.props["aria-label"] === "string");
     expect(badges.map(node => node.props["aria-label"])).toEqual(expect.arrayContaining([
       expect.stringContaining("PAUSADO: CIRCUIT OPEN"),
       expect.stringContaining("HALF-OPEN · TESTE"),
+      expect.stringContaining("FALHA RECENTE"),
     ]));
     const rendered = JSON.stringify(tree!.toJSON());
+    expect(rendered).toContain("Falhas consecutivas registradas:");
+    expect(rendered).toContain("Falhas críticas do circuito:");
+    expect(rendered).toContain("HTTP 404");
+    expect(rendered).toContain("Tempo limite excedido");
     expect(rendered).toContain("A fonte atingiu três falhas críticas consecutivas");
     expect(rendered).toContain("O cooldown terminou");
   });

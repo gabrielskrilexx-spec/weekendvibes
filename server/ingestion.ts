@@ -1127,7 +1127,7 @@ export function getPublicCatalogFallbackUrls(url: string) {
     const path = parsed.pathname.replace(/\/$/, "");
     if (parsed.hostname.includes("blacktag") && path === "") return [`${parsed.origin}/eventos`];
     if (parsed.hostname.endsWith("blackpass.com.br") && (path === "" || path === "/events")) {
-      return [`${parsed.origin}/events`, "https://api.blackpass.com.br/events/list"];
+      return [`${parsed.origin}/events`];
     }
   } catch { /* URL inválida: o fetch principal preservará o erro */ }
   return [];
@@ -1286,7 +1286,6 @@ export function parseSymplaEventMetadata(html: string, url: string) {
   };
 }
 
-const BLACKPASS_EVENTS_API = "https://api.blackpass.com.br/events/list";
 export const BLACKPASS_FETCH_TIMEOUT_MS = 20_000;
 const BLACKPASS_REQUEST_HEADERS = {
   accept: "application/json,text/html,application/xhtml+xml",
@@ -1359,29 +1358,23 @@ export function parseBlackPassCatalogEvent(event: BlackPassCatalogEvent) {
   return { title, summary: title, eventDate: dateTime, locationName, address, city, category: "balada", genre, priceCents, sourceUrl, imageUrl, latitude: latitude ?? "", longitude: longitude ?? "", text: [title, locationName, address, city, dateTime].filter(Boolean).join(" ") };
 }
 
-function parseBlackPassCatalogPayload(payload: unknown): BlackPassCatalogEvent[] {
-  const candidates = Array.isArray(payload) ? payload : payload && typeof payload === "object" ? ((payload as { data?: unknown; events?: unknown; results?: unknown }).data ?? (payload as { events?: unknown }).events ?? (payload as { results?: unknown }).results) : [];
-  if (!Array.isArray(candidates)) throw createFetchError("Adaptador Black Pass recebeu contrato de catálogo inesperado");
-  return candidates.filter((item): item is BlackPassCatalogEvent => Boolean(item && typeof item === "object"));
-}
-
-let blackPassCatalogCache: Promise<BlackPassCatalogEvent[]> | undefined;
-async function fetchBlackPassCatalog(): Promise<BlackPassCatalogEvent[]> {
-  blackPassCatalogCache ??= fetchPublicAdapterJson<unknown>(BLACKPASS_EVENTS_API, { headers: BLACKPASS_REQUEST_HEADERS }, BLACKPASS_FETCH_TIMEOUT_MS).then(parseBlackPassCatalogPayload);
-  try {
-    return await blackPassCatalogCache;
-  } catch (error) {
-    blackPassCatalogCache = undefined;
-    throw error;
-  }
-}
-
-async function fetchBlackPassEventPage(url: string): Promise<PublicPage> {
-  const id = new URL(url).pathname.split("/").filter(Boolean).at(-1) ?? "";
-  const event = (await fetchBlackPassCatalog()).find(item => String(item.id) === id);
-  const structured = event ? parseBlackPassCatalogEvent(event) : undefined;
-  if (!structured) throw createFetchError(`API pública do Black Pass sem dados essenciais para ${url}`);
-  return { url, html: "", text: structured.text, imageUrl: structured.imageUrl, structured, adapter: "blackpass" };
+export async function fetchBlackPassEventPage(url: string, signal?: AbortSignal): Promise<PublicPage> {
+  const response = await fetchExternal(url, { headers: {
+    ...BLACKPASS_REQUEST_HEADERS,
+    accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "sec-fetch-dest": "document",
+    "sec-fetch-mode": "navigate",
+    "sec-fetch-site": "same-origin",
+  } }, BLACKPASS_FETCH_TIMEOUT_MS, false, signal, { maxAttempts: 1 });
+  const html = await readExternalBody(response);
+  const structured = parseBlackPassEventMetadata(html, url);
+  const meta = readMetaTags(html);
+  const $ = load(html, undefined, false);
+  $("script, style, noscript").remove();
+  const visibleText = $.root().text().replace(/\s+/g, " ").trim();
+  const text = structured?.text || [structured?.title, structured?.locationName, structured?.address, structured?.city].filter(Boolean).join(" ") || meta("og:description") || visibleText;
+  if (!text) throw createFetchError("Página pública do Black Pass retornou conteúdo vazio");
+  return { url, html, text: text.slice(0, 16_000), imageUrl: structured?.imageUrl ?? meta("og:image"), structured, adapter: "blackpass", adapterError: structured ? undefined : "Adaptador Black Pass não encontrou metadados estruturados; conteúdo textual encaminhado para classificação." };
 }
 
 function isMrIngressosEventUrl(url: string) {
@@ -1787,7 +1780,8 @@ export async function guardedFetchPublicPage(url: string, options: { dryRun?: bo
 }
 
 const PUBLIC_FETCH_TIMEOUT_MS = 12_000;
-export const ARTICKET_FETCH_TIMEOUT_MS = 12_000;
+export const ARTICKET_FETCH_TIMEOUT_MS = 15_000;
+export const ARTICKET_FETCH_MAX_ATTEMPTS = 1;
 export const SYMPLA_FETCH_TIMEOUT_MS = 20_000;
 function publicFetchTimeoutMs(url: string) {
   const sourceKey = publicSourceKey(url);
@@ -1829,7 +1823,7 @@ export async function fetchMrIngressosWithRetry(url: string, init: RequestInit, 
 }
 const MR_INGRESSOS_FETCH_TIMEOUT_MS = 20_000;
 const PUBLIC_FETCH_CONCURRENCY = 3;
-export function getPublicEnrichmentConcurrency(urls: string[]) {
+export function getPublicEnrichmentConcurrency(_urls: string[]) {
   return Math.min(3, PUBLIC_FETCH_CONCURRENCY);
 }
 export const DRY_RUN_PUBLIC_ITEM_LIMITS = { "public:zig": 12 } as const;
@@ -2015,7 +2009,7 @@ export async function fetchApifyCatalogLinks(urls: string[], options: { signal?:
 
 async function fetchPublicPage(url: string, options: { dryRun?: boolean; signal?: AbortSignal } = {}): Promise<PublicPage> {
   if (isIngresseEventUrl(url)) return fetchIngresseEventApi(url, { read: getIngestionPayloadCache, write: saveIngestionPayloadCache }, options);
-  if (isBlackPassEventUrl(url)) return fetchBlackPassEventPage(url);
+  if (isBlackPassEventUrl(url)) return fetchBlackPassEventPage(url, options.signal);
   if (isGandayaRootUrl(url) || isGandayaEventUrl(url)) {
     const isCatalog = isGandayaRootUrl(url);
     const endpoint = isCatalog ? `${GANDAYA_API_BASE}/events/list?take=100` : `${GANDAYA_API_BASE}/events/${new URL(url).pathname.split("/").filter(Boolean).at(-1)}`;
@@ -2159,14 +2153,15 @@ async function fetchPublicPage(url: string, options: { dryRun?: boolean; signal?
 }
 
 async function fetchPublicCatalogWithFallback(url: string, requestInit: RequestInit, timeoutMs: number, signal?: AbortSignal) {
+  const retryOptions = publicSourceKey(url) === "public:articket" ? { maxAttempts: ARTICKET_FETCH_MAX_ATTEMPTS } : {};
   try {
-    return await fetchExternal(url, requestInit, timeoutMs, false, signal);
+    return await fetchExternal(url, requestInit, timeoutMs, false, signal, retryOptions);
   } catch (error) {
     // Só troca a rota após 404; 403/WAF e demais falhas continuam explícitos.
     if (getHttpStatus(error) !== 404) throw error;
     for (const fallbackUrl of getPublicCatalogFallbackUrls(url)) {
       try {
-        return await fetchExternal(fallbackUrl, requestInit, timeoutMs, false, signal);
+        return await fetchExternal(fallbackUrl, requestInit, timeoutMs, false, signal, retryOptions);
       } catch (fallbackError) {
         if (getHttpStatus(fallbackError) !== 404) throw fallbackError;
       }
@@ -2323,11 +2318,6 @@ export async function discoverCandidatePages(options: IngestionPipelineOptions =
     }
     if (isMrIngressosCatalogUrl(baseUrl)) {
       for (const event of extractMrIngressosListingEvents(page.html, page.url)) discovered.add(event.url);
-    }
-    if (isBlackPassRootUrl(baseUrl)) {
-      const catalog = await fetchBlackPassCatalog().catch(error => { logPublicFailureDiagnostics(baseUrl, error); return []; });
-      if (catalog.length === 0) logPublicFailureDiagnostics(baseUrl, createFetchError("Adaptador Black Pass não encontrou eventos no catálogo público"));
-      for (const event of catalog) if (event.id) discovered.add(blackPassEventUrl(event.id));
     }
   }
   const ingressePreFilterReasons: Record<IngresseCandidatePreFilterReason, number> = { blockedVenue: 0, outsideRegion: 0, incompatibleGenre: 0 };

@@ -6,7 +6,7 @@ import { getDb, DEFAULT_INGESTION_SOURCES, DEFAULT_MONITORED_BRANDS } from "./db
 import { extractDiscoverableInstagramLinks, discoverMonitoredBrandEventLinks } from "./instagram-pipeline";
 import { selectInstagramApifyTargets } from "./instagram-pipeline";
 import { DRY_RUN_INSTAGRAM_PROFILE_LIMIT, selectDryRunInstagramTargets } from "./instagram-pipeline";
-import { isMetaInvalidUserError, createStructuredEventRejection, fetchInstagramPosts, fetchInstagramPostsDetailed, getInstagramSessionGeneration, isInstagramTransportFailure, isMetaCredentialFailure, isMetaPermissionFailure, extractMetaGraphErrorMessage, normalizeStructuredEventDate, fetchInstagramStories, fetchApifyStoriesAndHighlights, getApifySyncTimeoutMs, getApifyActorMaxRuntimeSecs, hasApprovedAgendaText, hasRecentApifySignal, hasRegionalHashtag, INSTAGRAM_TARGETS, getInstagramTargetCity, resolveInstagramEventCity, isWithinInstagramLookback, summarizeStructuredRejections, validateStructuredInstagramEvent, buildInstagramScraperPayload, buildInstagramStoriesScraperPayload, isAgendaHighlightTitle, normalizeInstagramMediaItem, normalizeInstagramMediaPayload, createMeuLugarSandboxStoryMock, extractOcrText, buildOcrAuditEntries, shouldExtractInstagramMediaOcr, resolveInstagramVisualUrl, extractStructuredEventsForTest, limitInstagramStoriesForCost, INSTAGRAM_OCR_CONCURRENCY, validateMetaBusinessDiscoveryProfile, decodeInstagramRedirectUrl, extractInstagramRedirectedLinks, extractInstagramEventLink, persistInstagramCoverImage } from "./instagram-pipeline";
+import { isMetaInvalidUserError, createStructuredEventRejection, fetchInstagramPosts, fetchInstagramPostsDetailed, fetchMetaBusinessDiscoveryPostsDetailed, getInstagramSessionGeneration, isInstagramTransportFailure, isMetaCredentialFailure, isMetaPermissionFailure, extractMetaGraphErrorMessage, normalizeStructuredEventDate, fetchInstagramStories, fetchApifyStoriesAndHighlights, getApifySyncTimeoutMs, getApifyActorMaxRuntimeSecs, hasApprovedAgendaText, hasRecentApifySignal, hasRegionalHashtag, INSTAGRAM_TARGETS, getInstagramTargetCity, resolveInstagramEventCity, isWithinInstagramLookback, summarizeStructuredRejections, validateStructuredInstagramEvent, buildInstagramScraperPayload, buildInstagramStoriesScraperPayload, isAgendaHighlightTitle, normalizeInstagramMediaItem, normalizeInstagramMediaPayload, createMeuLugarSandboxStoryMock, extractOcrText, buildOcrAuditEntries, shouldExtractInstagramMediaOcr, resolveInstagramVisualUrl, extractStructuredEventsForTest, limitInstagramStoriesForCost, INSTAGRAM_OCR_CONCURRENCY, validateMetaBusinessDiscoveryProfile, decodeInstagramRedirectUrl, extractInstagramRedirectedLinks, extractInstagramEventLink, persistInstagramCoverImage } from "./instagram-pipeline";
 
 it("reconhece o erro Meta code 110 sem tratá-lo como credencial expirada", () => {
   expect(isMetaInvalidUserError(400, '{"error":{"message":"Invalid user id","code":110}}')).toBe(true);
@@ -47,6 +47,23 @@ describe("validação prévia de perfis Meta", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { message: "Invalid user id", code: 110, type: "OAuthException" } }), { status: 400, headers: { "content-type": "application/json" } })));
     await expect(validateMetaBusinessDiscoveryProfile("doloresbarerestaurante")).resolves.toMatchObject({ ok: false, status: 400, username: "doloresbarerestaurante" });
     vi.unstubAllGlobals();
+  });
+
+  it("consulta novamente mimadafesta em dry-run em vez de sintetizar Invalid user id", async () => {
+    const sourceSpy = vi.spyOn(dbModule, "listEnabledInstagramSources").mockResolvedValue([
+      { sourceKey: "instagram:mimadafesta", handle: "mimadafesta", priority: 1, frequencyMinutes: 0, lastSuccessAt: null },
+    ] as unknown as Awaited<ReturnType<typeof dbModule.listEnabledInstagramSources>>);
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ business_discovery: { username: "mimadafesta", media: { data: [] } } }), { status: 200, headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubEnv("INGESTION_FOCUS_INSTAGRAM", "mimadafesta");
+    try {
+      const result = await fetchMetaBusinessDiscoveryPostsDetailed("meta-test-token", "account-test", { dryRun: true });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(result.transportFailures).toEqual([]);
+    } finally {
+      sourceSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 });
 
