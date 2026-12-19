@@ -4,6 +4,14 @@ import { discoveryScanOutput } from "./routers";
 describe("Contrato de saída do Radar de descoberta", () => {
   it("aceita diagnóstico completo de Gandaya, Sympla/Apify e fontes vazias ou bloqueadas", () => {
     const payload = {
+      status: "partial",
+      timedOut: false,
+      errorCode: null,
+      durationMs: 1530,
+      sourceKey: null,
+      runId: null,
+      requests: 4,
+      candidatesFound: 2,
       scannedPages: 4,
       eligible: 1,
       inserted: 1,
@@ -45,6 +53,9 @@ describe("Contrato de saída do Radar de descoberta", () => {
             regionalAliases: 3,
             detailsAttempted: 100,
             detailsFailed: 2,
+            privateOrUnapprovedOrMissingClassification: 0,
+            searchTermsAttempted: 0,
+            searchFailed: 0,
             outsideRegion: 97,
             missingGenre: 5,
             futureEligible: 4,

@@ -18,7 +18,7 @@ INSERT INTO "monitoredBrands" ("slug", "name", "cities", "platforms", "matchTerm
   ('plants-santos', 'Plants', ARRAY['Santos','Guarujá','São Vicente','Praia Grande','Cubatão'], ARRAY['Instagram'], ARRAY['Plants','plantssantos','@plantssantos'], 1, now()),
   ('the-crew', 'The Crew', ARRAY['Santos'], ARRAY['ArTicket'], ARRAY['The Crew','The Crew Apresenta'], 1, now()),
   ('pandance', 'PANDANCE', ARRAY['Santos'], ARRAY['ArTicket'], ARRAY['PANDANCE','Pandance'], 1, now()),
-  ('mimada-festa', 'Mimada Festa', ARRAY['Santos','Guarujá'], ARRAY['Zig','Sympla'], ARRAY['Mimada Festa','MimadaFesta'], 1, now())
+  ('mimada-festa', 'Mimada Festa', ARRAY['Santos','Guarujá'], ARRAY['Zig','Sympla','Gandaya'], ARRAY['Mimada Festa','MimadaFesta','Mimada Casa 412','MimadaCasa412'], 1, now())
 ON CONFLICT ("slug") DO UPDATE SET
   "name" = EXCLUDED."name",
   "cities" = EXCLUDED."cities",

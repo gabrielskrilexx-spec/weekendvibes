@@ -50,35 +50,78 @@ function platformForBrandEvent(sourceType: string | null) {
 }
 
 type MonitoredBrandConfig = { id: number; name: string; slug: string; platforms: string[]; cities: string[]; matchTerms: string[]; isActive: number };
-type MonitoredBrandEventRow = { title: string; description?: string | null; sourceUrl: string | null; city: string | null; eventDate: Date; sourceType: string | null; isPublished?: number; isArchived?: number; createdAt: Date; updatedAt: Date };
+type MonitoredBrandEventRow = { title: string; slug?: string | null; description?: string | null; sourceUrl: string | null; locationName?: string | null; organizer?: string | null; city: string | null; eventDate: Date; sourceType: string | null; isPublished?: number; isArchived?: number; createdAt: Date; updatedAt: Date };
+
+// Runtime-only compatibility defaults. They affect reporting/matching, never write to Neon.
+const BRAND_REPORT_OVERRIDES: Record<string, { platforms?: string[]; matchTerms?: string[] }> = {
+  "mimada-festa": { platforms: ["Gandaya"], matchTerms: ["Mimada Casa 412", "MimadaCasa412"] },
+};
+
+const normalizeBrandWords = (value: string) => value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
+
+function hasBrandPhrase(text: string, term: string) {
+  const normalizedText = normalizeBrandWords(text);
+  const normalizedTerm = normalizeBrandWords(term);
+  return normalizedTerm.length >= 3 && (` ${normalizedText} `).includes(` ${normalizedTerm} `);
+}
+
+function sourceUrlPath(sourceUrl: string | null) {
+  if (!sourceUrl) return "";
+  try { return new URL(sourceUrl).pathname; }
+  catch { return sourceUrl.split(/[?#]/, 1)[0] ?? ""; }
+}
+
+function brandTerms(brand: MonitoredBrandConfig) {
+  return Array.from(new Set([brand.name, ...brand.matchTerms]));
+}
+
+function matchBrandsForEvent(brands: MonitoredBrandConfig[], row: MonitoredBrandEventRow) {
+  const highConfidenceFields = [row.title, row.slug ?? "", sourceUrlPath(row.sourceUrl), row.organizer ?? "", row.locationName ?? ""];
+  const strongMatches = brands.filter(brand => brandTerms(brand).some(term => highConfidenceFields.some(field => hasBrandPhrase(field, term))));
+  if (strongMatches.length > 0) return strongMatches;
+
+  // Descriptions are noisy; only compound aliases are eligible as weak fallback evidence.
+  const weakMatches = brands.map(brand => {
+    const specificity = Math.max(0, ...brandTerms(brand)
+      .filter(term => normalizeBrandWords(term).includes(" ") && hasBrandPhrase(row.description ?? "", term))
+      .map(term => normalizeBrandWords(term).replace(/ /g, "").length));
+    return { brand, specificity };
+  }).filter(match => match.specificity > 0);
+  if (weakMatches.length === 0) return [];
+  const bestSpecificity = Math.max(...weakMatches.map(match => match.specificity));
+  const bestMatches = weakMatches.filter(match => match.specificity === bestSpecificity);
+  return bestMatches.length === 1 ? [bestMatches[0]!.brand] : [];
+}
 
 export function aggregateBrandMonitoringMetrics(brands: MonitoredBrandConfig[], rows: MonitoredBrandEventRow[], now = new Date()) {
-  const metrics = new Map(brands.map(brand => [brand.slug, { editionsDetected: 0, rescrapes: 0, latestEditionDate: null as string | null, lastDetectedAt: null as string | null, platforms: [...brand.platforms] }]));
+  const effectiveBrands = brands.map(brand => {
+    const override = BRAND_REPORT_OVERRIDES[brand.slug];
+    return {
+      ...brand,
+      platforms: Array.from(new Set([...brand.platforms, ...(override?.platforms ?? [])])),
+      matchTerms: Array.from(new Set([...brand.matchTerms, ...(override?.matchTerms ?? [])])),
+    };
+  });
+  const metrics = new Map(effectiveBrands.map(brand => [brand.slug, { editionsDetected: 0, rescrapes: 0, latestEditionDate: null as string | null, lastDetectedAt: null as string | null, platforms: [...brand.platforms] }]));
   for (const row of rows) {
     const eventPlatform = platformForBrandEvent(row.sourceType);
     const eventDate = new Date(row.eventDate);
     if (!eventPlatform || !Number.isFinite(eventDate.getTime()) || eventDate < now || row.isPublished === 0 || row.isArchived === 1) continue;
-    const searchable = normalizeBrandMatch(`${row.title} ${row.description ?? ""} ${row.sourceUrl ?? ""}`);
-    const match = brands.find(brand =>
-      brand.cities.some(city => normalizeBrandMatch(city) === normalizeBrandMatch(row.city ?? "")) &&
-      brand.matchTerms.some(term => {
-        const normalizedTerm = normalizeBrandMatch(term);
-        return normalizedTerm.length >= 3 && searchable.includes(normalizedTerm);
-      })
-    );
-    if (!match) continue;
-    const current = metrics.get(match.slug)!;
-    current.editionsDetected += 1;
-    if (!current.platforms.some(platform => normalizeBrandMatch(platform) === normalizeBrandMatch(eventPlatform))) current.platforms.push(eventPlatform);
-    const createdAt = new Date(row.createdAt).getTime();
-    const updatedAt = new Date(row.updatedAt).getTime();
-    if (updatedAt - createdAt > 60_000) current.rescrapes += 1;
-    const editionDate = eventDate.toISOString();
-    if (!current.latestEditionDate || editionDate > current.latestEditionDate) current.latestEditionDate = editionDate;
-    const detectedAt = new Date(row.updatedAt).toISOString();
-    if (!current.lastDetectedAt || detectedAt > current.lastDetectedAt) current.lastDetectedAt = detectedAt;
+    const cityBrands = effectiveBrands.filter(brand => brand.cities.some(city => normalizeBrandMatch(city) === normalizeBrandMatch(row.city ?? "")));
+    for (const match of matchBrandsForEvent(cityBrands, row)) {
+      const current = metrics.get(match.slug)!;
+      current.editionsDetected += 1;
+      if (!current.platforms.some(platform => normalizeBrandMatch(platform) === normalizeBrandMatch(eventPlatform))) current.platforms.push(eventPlatform);
+      const createdAt = new Date(row.createdAt).getTime();
+      const updatedAt = new Date(row.updatedAt).getTime();
+      if (updatedAt - createdAt > 60_000) current.rescrapes += 1;
+      const editionDate = eventDate.toISOString();
+      if (!current.latestEditionDate || editionDate > current.latestEditionDate) current.latestEditionDate = editionDate;
+      const detectedAt = new Date(row.updatedAt).toISOString();
+      if (!current.lastDetectedAt || detectedAt > current.lastDetectedAt) current.lastDetectedAt = detectedAt;
+    }
   }
-  return brands.map(brand => ({
+  return effectiveBrands.map(brand => ({
     id: brand.id,
     name: brand.name,
     slug: brand.slug,
@@ -95,7 +138,7 @@ export async function getBrandMonitoringMetrics() {
   const brands = await db.select().from(monitoredBrands).where(eq(monitoredBrands.isActive, 1)).orderBy(asc(monitoredBrands.name));
   if (brands.length === 0) return [];
   const now = new Date();
-  const rows = await db.select({ id: events.id, title: events.title, description: events.description, sourceUrl: events.sourceUrl, city: events.city, eventDate: events.eventDate, sourceType: events.sourceType, isPublished: events.isPublished, isArchived: events.isArchived, createdAt: events.createdAt, updatedAt: events.updatedAt })
+  const rows = await db.select({ id: events.id, title: events.title, slug: events.slug, description: events.description, sourceUrl: events.sourceUrl, locationName: events.locationName, city: events.city, eventDate: events.eventDate, sourceType: events.sourceType, isPublished: events.isPublished, isArchived: events.isArchived, createdAt: events.createdAt, updatedAt: events.updatedAt })
     .from(events)
     .where(and(eq(events.isPublished, 1), eq(events.isArchived, 0), gte(events.eventDate, now)));
   return aggregateBrandMonitoringMetrics(brands, rows, now);
